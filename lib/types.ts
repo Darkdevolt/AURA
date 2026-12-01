@@ -266,6 +266,7 @@ export interface DayRecord {
   km_start: number | null;
   km_end: number | null;
   notes: string | null;
+  gap_reason?: string | null;
 }
 
 export const CASH_KINDS = {
@@ -367,6 +368,12 @@ export interface Expense {
   receipt_path: string | null;
   source: "manuel" | "scan";
   created_at: string;
+  kwh?: number | null;
+  price_per_kwh?: number | null;
+  started_at?: string | null;
+  ended_at?: string | null;
+  battery_start?: number | null;
+  battery_end?: number | null;
 }
 
 export interface Income {

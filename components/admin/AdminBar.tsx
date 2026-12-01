@@ -7,12 +7,14 @@ import { useEffect, useRef } from "react";
 const NAV = [
   { href: "/admin", label: "Réservations" },
   { href: "/admin/journees", label: "Journées" },
+  { href: "/admin/donnees", label: "Données" },
   { href: "/admin/finances", label: "Finances" },
   { href: "/admin/depenses", label: "Dépenses" },
   { href: "/admin/flotte", label: "Flotte" },
   { href: "/admin/rapport", label: "Rapport" },
   { href: "/admin/plages", label: "Plages" },
   { href: "/admin/reglages", label: "Réglages" },
+  { href: "/admin/historique", label: "Historique" },
 ];
 
 /** Barre d'administration : compacte, toujours visible, onglet actif en or. */

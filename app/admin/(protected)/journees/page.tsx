@@ -47,7 +47,7 @@ export default async function DaysPage({ searchParams }: { searchParams: Promise
   const rows: Row[] = dates.map((day) => {
     const d = days.find((x) => x.day === day);
     const ex = expenses.filter((e) => e.spent_on === day);
-    const mv = moves.filter((m) => m.day === day && m.account === "coffre");
+    const mv = moves.filter((m) => m.day === day && m.account !== "yango");
     const recharges = ex.filter((e) => e.category === "recharge").reduce((t, e) => t + e.amount, 0);
     const others = ex.filter((e) => e.category !== "recharge").reduce((t, e) => t + e.amount, 0);
     const vaultIn = mv.filter((m) => m.direction === "entree" && m.kind === "versement_chauffeur").reduce((t, m) => t + m.amount, 0);
@@ -89,7 +89,10 @@ export default async function DaysPage({ searchParams }: { searchParams: Promise
           <p className="eyebrow">Données</p>
           <h1 className="font-brand mt-1 text-2xl">Journées · <span className="capitalize">{label}</span></h1>
         </div>
-        <Link href={`/admin/journees?mois=${prev}`} className="chip chip-off h-10 w-10 border border-line" aria-label="Mois précédent">←</Link>
+        <div className="flex gap-2">
+          <Link href={`/admin/journees?mois=${prev}`} className="chip chip-off h-10 w-10 border border-line" aria-label="Mois précédent">←</Link>
+          <Link href="/admin/journees/saisie" className="btn-gold min-h-10 px-3 text-[11px]">+ Journée</Link>
+        </div>
       </div>
 
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -118,7 +121,7 @@ export default async function DaysPage({ searchParams }: { searchParams: Promise
           <tbody>
             {rows.map((r) => (
               <tr key={r.day} className="border-b border-line align-top">
-                <td className="sticky left-0 bg-white py-2 pr-2 font-semibold">{r.day.slice(8)}/{r.day.slice(5, 7)}</td>
+                <td className="sticky left-0 bg-white py-2 pr-2 font-semibold"><Link href={`/admin/journees/saisie?date=${r.day}`} className="underline underline-offset-4">{r.day.slice(8)}/{r.day.slice(5, 7)}</Link></td>
                 {cols.map(([k]) => <td key={k} className="px-2 py-2 text-right">{(r[k] as number) ? n(r[k] as number) : "–"}</td>)}
                 <td className={`px-2 py-2 text-right font-semibold ${r.gap === null ? "text-neutral-400" : r.gap === 0 ? "text-emerald-700" : "text-amber-700"}`}>
                   {r.gap === null ? "–" : n(r.gap)}
