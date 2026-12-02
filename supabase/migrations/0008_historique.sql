@@ -53,3 +53,6 @@ end $$;
 
 -- Explication de l'écart de caisse du jour (espèces gardées, versement le lendemain…)
 alter table public.luxus_days add column if not exists gap_reason text check (char_length(gap_reason) <= 300);
+
+-- Date d'entrée du chauffeur (calcul de la paie au prorata des jours ouvrés)
+alter table public.luxus_drivers add column if not exists hired_on date;

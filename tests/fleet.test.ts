@@ -44,3 +44,11 @@ describe("réserve pannes plafonnée", () => {
     expect(s.map((m) => m.balance)).toEqual([20000, 10000, 30000]);
   });
 });
+
+describe("paie au prorata des jours ouvrés", () => {
+  it("chauffeur entré le 09/11/2026 : 19 jours sur 25, soit 76 000 FCFA", () => {
+    const days = workingDays("2026-11-09", "2026-11-30");
+    expect(days).toBe(19);
+    expect(Math.round((100000 * days) / workingDaysInMonth("2026-11"))).toBe(76000);
+  });
+});
