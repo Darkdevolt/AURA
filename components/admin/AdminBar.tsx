@@ -6,6 +6,7 @@ import { useEffect, useRef } from "react";
 
 const NAV = [
   { href: "/admin", label: "Réservations" },
+  { href: "/admin/pilotage", label: "Pilotage" },
   { href: "/admin/journees", label: "Journées" },
   { href: "/admin/donnees", label: "Données" },
   { href: "/admin/finances", label: "Finances" },

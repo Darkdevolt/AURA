@@ -1,0 +1,160 @@
+/**
+ * Pilotage de la flotte : résultats, heures de travail, temps perdus, projections.
+ * Fonctions pures (sans accès à la base), testées dans tests/pilotage.test.ts.
+ */
+
+/** "08:30:00" ou "08:30" → minutes depuis minuit */
+export function toMinutes(t: string): number {
+  const [h, m] = t.split(":").map(Number);
+  return h * 60 + (m || 0);
+}
+
+/** minutes → "8h30" */
+export function hhmm(min: number): string {
+  const h = Math.floor(min / 60);
+  const m = Math.round(min - h * 60);
+  return `${h}h${String(m).padStart(2, "0")}`;
+}
+
+/** durée en minutes → "3 h 20" / "45 min" */
+export function duree(min: number): string {
+  const m = Math.round(min);
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  const r = m % 60;
+  return r ? `${h} h ${String(r).padStart(2, "0")}` : `${h} h`;
+}
+
+export interface Trou {
+  from: number; // minutes
+  to: number;
+  minutes: number;
+  /** une recharge a commencé pendant ce trou */
+  recharge: boolean;
+}
+
+export interface JourHeures {
+  first: number | null; // minutes
+  last: number | null;
+  rides: number;
+  /** amplitude : dernière course − première course */
+  span: number;
+  trous: Trou[];
+  /** minutes sans course pendant les trous */
+  trouMinutes: number;
+  /** retard au démarrage par rapport à l'heure cible */
+  retard: number;
+  /** heures effectivement roulées : amplitude − trous */
+  actives: number;
+}
+
+/** Seuil à partir duquel un intervalle sans course compte comme un trou (minutes) */
+export const SEUIL_TROU = 75;
+/** Heure de démarrage visée (minutes) : 8h30 */
+export const DEMARRAGE_CIBLE = 8 * 60 + 30;
+
+/**
+ * Heures d'une journée à partir des heures de course (et des heures de début de recharge).
+ * Les trous de plus de SEUIL_TROU minutes sont des heures perdues (recharge, pause, panne…).
+ */
+export function analyseJour(rideTimes: string[], rechargeStarts: string[] = [], seuil = SEUIL_TROU, cible = DEMARRAGE_CIBLE): JourHeures {
+  const t = rideTimes.map(toMinutes).sort((a, b) => a - b);
+  const rec = rechargeStarts.map(toMinutes);
+  if (t.length === 0) return { first: null, last: null, rides: 0, span: 0, trous: [], trouMinutes: 0, retard: 0, actives: 0 };
+  const trous: Trou[] = [];
+  for (let i = 1; i < t.length; i++) {
+    const gap = t[i] - t[i - 1];
+    if (gap >= seuil) trous.push({ from: t[i - 1], to: t[i], minutes: gap, recharge: rec.some((r) => r >= t[i - 1] && r <= t[i]) });
+  }
+  const first = t[0];
+  const last = t[t.length - 1];
+  const span = last - first;
+  const trouMinutes = trous.reduce((s, g) => s + g.minutes, 0);
+  return { first, last, rides: t.length, span, trous, trouMinutes, retard: Math.max(0, first - cible), actives: Math.max(0, span - trouMinutes) };
+}
+
+export interface Resultat {
+  /** montant payé par les passagers (net + commissions) */
+  courses: number;
+  bonus: number;
+  /** chiffre d'affaires = courses + bonus */
+  ca: number;
+  commissions: number;
+  /** net Yango + bonus */
+  netYango: number;
+  chargesVariables: number;
+  salaire: number;
+  /** résultat d'exploitation = net Yango − charges variables − salaire */
+  exploitation: number;
+  pret: number;
+  /** résultat net = exploitation − mensualité du prêt */
+  net: number;
+}
+
+export function resultat(p: { net: number; commissions: number; bonus: number; chargesVariables: number; salaire: number; pret: number }): Resultat {
+  const courses = p.net + p.commissions;
+  const netYango = p.net + p.bonus;
+  const exploitation = netYango - p.chargesVariables - p.salaire;
+  return {
+    courses,
+    bonus: p.bonus,
+    ca: courses + p.bonus,
+    commissions: p.commissions,
+    netYango,
+    chargesVariables: p.chargesVariables,
+    salaire: p.salaire,
+    exploitation,
+    pret: p.pret,
+    net: exploitation - p.pret,
+  };
+}
+
+/** Catégories de dépenses qui ne sont pas des charges variables du véhicule */
+export const HORS_CHARGES_VARIABLES = new Set(["peage", "salaire", "credit"]);
+
+export interface Scenario {
+  key: "prudent" | "actuel" | "sans_temps_mort";
+  label: string;
+  netParJour: number;
+  /** projection du mois complet */
+  netMois: number;
+  resultatMois: number;
+}
+
+/**
+ * Projection de fin de mois selon trois rythmes.
+ * - jours travaillés à venir = jours ouvrés restants × taux d'activité constaté
+ * - « sans temps mort » : on récupère les heures perdues moyennes (plafonnées à 3 h) au net/heure constaté
+ */
+export function projections(p: {
+  netAcquis: number; // net Yango + bonus déjà réalisés
+  chargesVariablesAcquises: number;
+  joursTravailles: number;
+  joursOuvresEcoules: number;
+  joursOuvresRestants: number;
+  netParHeure: number;
+  heuresPerduesParJour: number;
+  salaireMois: number;
+  pretMois: number;
+}): Scenario[] {
+  const moyenne = p.joursTravailles ? p.netAcquis / p.joursTravailles : 0;
+  const chargesParJour = p.joursTravailles ? p.chargesVariablesAcquises / p.joursTravailles : 0;
+  const taux = p.joursOuvresEcoules ? Math.min(1, p.joursTravailles / p.joursOuvresEcoules) : 1;
+  const aVenir = p.joursOuvresRestants * taux;
+  const gain = Math.min(3, p.heuresPerduesParJour) * p.netParHeure;
+  const make = (key: Scenario["key"], label: string, netParJour: number): Scenario => {
+    const netMois = p.netAcquis + netParJour * aVenir;
+    const charges = p.chargesVariablesAcquises + chargesParJour * aVenir;
+    return { key, label, netParJour, netMois, resultatMois: netMois - charges - p.salaireMois - p.pretMois };
+  };
+  return [
+    make("prudent", "Prudent (−15 %)", moyenne * 0.85),
+    make("actuel", "Rythme actuel", moyenne),
+    make("sans_temps_mort", "Sans temps mort", moyenne + gain),
+  ];
+}
+
+/** Part d'une charge fixe mensuelle à date (au prorata des jours ouvrés écoulés) */
+export function prorata(mensuel: number, ecoules: number, total: number): number {
+  return total ? (mensuel * Math.min(ecoules, total)) / total : 0;
+}
