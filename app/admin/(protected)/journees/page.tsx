@@ -49,7 +49,7 @@ export default async function DaysPage({ searchParams }: { searchParams: Promise
     const ex = expenses.filter((e) => e.spent_on === day);
     const mv = moves.filter((m) => m.day === day && m.account !== "yango");
     const recharges = ex.filter((e) => e.category === "recharge").reduce((t, e) => t + e.amount, 0);
-    const others = ex.filter((e) => e.category !== "recharge").reduce((t, e) => t + e.amount, 0);
+    const others = ex.filter((e) => e.category !== "recharge" && e.category !== "credit" && e.category !== "salaire").reduce((t, e) => t + e.amount, 0);
     const vaultIn = mv.filter((m) => m.direction === "entree" && m.kind === "versement_chauffeur").reduce((t, m) => t + m.amount, 0);
     const vaultOut = mv.filter((m) => m.direction === "sortie" && (m.kind === "envoi_chauffeur" || m.kind === "retrait")).reduce((t, m) => t + m.amount, 0);
     const otherIn = mv.filter((m) => m.direction === "entree" && m.kind !== "versement_chauffeur").reduce((t, m) => t + m.amount, 0);

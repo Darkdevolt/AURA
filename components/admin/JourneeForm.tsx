@@ -77,7 +77,7 @@ export default function JourneeForm({ date, vehicleId, vehicles, existing, exist
 
   // Écart du jour : lignes déjà enregistrées + nouvelles lignes du formulaire
   const exR = existingExpenses.filter((e) => e.category === "recharge").reduce((t, e) => t + e.amount, 0);
-  const exO = existingExpenses.filter((e) => e.category !== "recharge").reduce((t, e) => t + e.amount, 0);
+  const exO = existingExpenses.filter((e) => e.category !== "recharge" && e.category !== "credit" && e.category !== "salaire").reduce((t, e) => t + e.amount, 0);
   // Versements du chauffeur : sur le coffre Wave ou remis en espèces au gérant
   const mvIn = existingMoves.filter((m) => m.account !== "yango" && m.direction === "entree" && m.kind === "versement_chauffeur").reduce((t, m) => t + m.amount, 0);
   const mvOut = existingMoves.filter((m) => m.account === "coffre" && m.direction === "sortie" && (m.kind === "envoi_chauffeur" || m.kind === "retrait")).reduce((t, m) => t + m.amount, 0);
