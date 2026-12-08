@@ -158,3 +158,60 @@ export function projections(p: {
 export function prorata(mensuel: number, ecoules: number, total: number): number {
   return total ? (mensuel * Math.min(ecoules, total)) / total : 0;
 }
+
+/** Zones de Dakar, dans l'ordre où on les teste (la première qui correspond l'emporte) */
+export const ZONES: [string, RegExp][] = [
+  ["Banlieue (Parcelles, Patte d'Oie, Guédiawaye, Pikine, Rufisque)", /(Parcelles|PA2?\d*-|Patte d|GS-|Gu[ée]diawaye|Hamo|DF-|Pikine|Rufisque|Sangalkam|Thiaroye)/i],
+  ["Hann / Maristes", /(HB-|Hann|Maristes|Mamina)/i],
+  ["Mermoz / Sacré-Cœur", /(MZ-|SC-|Mermoz|Sacr)/i],
+  ["Yoff / Ouest Foire / Aéroport", /(YF-|Yoff|Ouest Foire|A[ée]roport|Seydina|D[ée]gagement|Place 127)/i],
+  ["Ouakam / Ngor / Almadies / Corniche", /(OKM-|Ouakam|NG-|Ngor|Almadies|Corniche|Cit[ée] Avion|Mamelles)/i],
+  ["Fann / Point E / Amitié", /(FN-|AAB-|PE-|Fann|Point E|Amiti|Aim[ée] C[ée]saire|Frobenius|Diourbel|Cheikh Anta Diop)/i],
+  ["Liberté / Sicap / HLM / Grand Yoff", /(LIB-|DD-|Sicap|HLM|GD-|Grand Dakar|Karak|GY-|Captage|Bourguiba|BB-|CA-|Castors|Libert)/i],
+  ["Médina / Fass / Colobane", /(ME-|FA-|Blaise Diagne|Ob[ée]lisque|Colobane|Samba Gu|M[ée]dina|Thierno Seydou|Grands Moulins|Fass)/i],
+  ["Plateau (centre-ville)", /(Plateau|Liban|Thann|Ferry|Bourgi|Faidherbe|Fadiga|Victor Hugo|Saint-Louis|Pasteur|Vincens|F[ée]raud|Gallandou|Wagane|R[ée]publique|Jambars|H[ôo]pital Principal|Gare|Pompidou|Carnot|Petersen|Mouss[ée] Diop|Lahsane|Italie|Dagorne|Dioumo|Sidaty)/i],
+];
+export const ZONE_AUTRE = "Autres / non classé";
+
+/** Zone de départ d'une course à partir de l'adresse de prise en charge */
+export function zoneOf(adresse: string | null): string {
+  if (!adresse) return ZONE_AUTRE;
+  return ZONES.find(([, re]) => re.test(adresse))?.[0] ?? ZONE_AUTRE;
+}
+
+export interface ZoneStat {
+  zone: string;
+  courses: number;
+  net: number;
+  netMoyen: number;
+  petites: number; // courses de 1 000 F ou moins
+  /** temps médian jusqu'à la course suivante (minutes, hors trous) */
+  enchainement: number | null;
+  /** net par heure estimé = net moyen ÷ temps jusqu'à la course suivante */
+  netHeure: number | null;
+}
+
+export function statsZones(rides: { day: string; at_time: string | null; net: number; amount_paid: number; pickup: string | null }[], seuil = SEUIL_TROU): ZoneStat[] {
+  const sorted = [...rides].filter((r) => r.at_time).sort((a, b) => (a.day + a.at_time).localeCompare(b.day + b.at_time));
+  const att = new Map<object, number>();
+  for (let i = 0; i + 1 < sorted.length; i++) {
+    if (sorted[i].day !== sorted[i + 1].day) continue;
+    const g = toMinutes(sorted[i + 1].at_time!) - toMinutes(sorted[i].at_time!);
+    if (g < seuil) att.set(sorted[i], g);
+  }
+  const by = new Map<string, typeof rides>();
+  for (const r of rides) {
+    const z = zoneOf(r.pickup);
+    by.set(z, [...(by.get(z) ?? []), r]);
+  }
+  return [...by.entries()].map(([zone, rs]) => {
+    const net = rs.reduce((s, r) => s + r.net, 0);
+    const waits = rs.map((r) => att.get(r)).filter((x): x is number => x !== undefined).sort((a, b) => a - b);
+    const med = waits.length ? (waits.length % 2 ? waits[(waits.length - 1) / 2] : (waits[waits.length / 2 - 1] + waits[waits.length / 2]) / 2) : null;
+    const netMoyen = net / rs.length;
+    return {
+      zone, courses: rs.length, net, netMoyen, petites: rs.filter((r) => r.amount_paid <= 1000).length,
+      enchainement: med, netHeure: med ? (netMoyen / med) * 60 : null,
+    };
+  }).sort((a, b) => b.net - a.net);
+}

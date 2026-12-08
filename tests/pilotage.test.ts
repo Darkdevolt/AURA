@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { analyseJour, duree, hhmm, projections, prorata, resultat, toMinutes } from "@/lib/pilotage";
+import { analyseJour, duree, hhmm, projections, prorata, resultat, statsZones, toMinutes, zoneOf } from "@/lib/pilotage";
 
 describe("heures", () => {
   it("convertit les heures", () => {
@@ -50,5 +50,30 @@ describe("projections", () => {
     expect(s[0].resultatMois).toBeLessThan(s[1].resultatMois);
     // 20 jours ouvrés restants × (4/6) d'activité
     expect(s[1].netMois).toBeCloseTo(60000 + 15000 * (20 * 4) / 6, 0);
+  });
+});
+
+describe("zones", () => {
+  it("classe les adresses", () => {
+    expect(zoneOf("Rue MZ-204, 23")).toBe("Mermoz / Sacré-Cœur");
+    expect(zoneOf("Mermoz-Sacré-Cœur, Almadies")).toBe("Mermoz / Sacré-Cœur");
+    expect(zoneOf("Rue OKM-195, Ouakam, Almadies")).toBe("Ouakam / Ngor / Almadies / Corniche");
+    expect(zoneOf("Fann-Point E-Amitié, Plateau")).toBe("Fann / Point E / Amitié");
+    expect(zoneOf("Rue du Liban, 58 (Plateau)")).toBe("Plateau (centre-ville)");
+    expect(zoneOf("Rue DF-101, 254 (Pikine)")).toMatch(/^Banlieue/);
+    expect(zoneOf(null)).toBe("Autres / non classé");
+  });
+
+  it("calcule net moyen et enchaînement", () => {
+    const s = statsZones([
+      { day: "2026-12-01", at_time: "10:00", net: 1200, amount_paid: 1400, pickup: "Rue MZ-1" },
+      { day: "2026-12-01", at_time: "10:20", net: 900, amount_paid: 1000, pickup: "Rue MZ-2" },
+      { day: "2026-12-01", at_time: "13:00", net: 3000, amount_paid: 3600, pickup: "Yoff" },
+    ]);
+    const mz = s.find((z) => z.zone.startsWith("Mermoz"))!;
+    expect(mz.courses).toBe(2);
+    expect(mz.petites).toBe(1);
+    expect(mz.enchainement).toBe(20); // le trou de 160 min vers Yoff n'est pas compté
+    expect(s[0].zone).toBe("Yoff / Ouest Foire / Aéroport");
   });
 });

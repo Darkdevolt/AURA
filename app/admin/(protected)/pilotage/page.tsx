@@ -2,7 +2,7 @@ import Link from "next/link";
 import { fcfa, workingDays, workingDaysInMonth } from "@/lib/fleet";
 import { lastMonths, monthRange } from "@/lib/finance";
 import {
-  analyseJour, duree, hhmm, HORS_CHARGES_VARIABLES, projections, prorata, resultat, DEMARRAGE_CIBLE, SEUIL_TROU, type JourHeures,
+  analyseJour, duree, hhmm, HORS_CHARGES_VARIABLES, projections, prorata, resultat, DEMARRAGE_CIBLE, SEUIL_TROU, statsZones, ZONE_AUTRE, type JourHeures,
 } from "@/lib/pilotage";
 import { requireAdmin } from "@/lib/supabase/server";
 import { dakarDate } from "@/lib/time";
@@ -52,13 +52,16 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
   const [from, to] = monthRange(month);
   const prev = lastMonths(month, 2)[0];
 
-  const [dRes, rRes, eRes, fRes, mRes, bRes] = await Promise.all([
+  const [dRes, rRes, eRes, fRes, mRes, bRes, allD, allE, allR] = await Promise.all([
     supabase.from("luxus_days").select("*").gte("day", from).lte("day", to).order("day"),
     supabase.from("luxus_rides").select("day, at_time, net, amount_paid, km").gte("day", from).lte("day", to),
     supabase.from("luxus_expenses").select("*").gte("spent_on", from).lte("spent_on", to),
     supabase.from("luxus_fixed_costs").select("*").eq("active", true),
     supabase.from("luxus_cash_moves").select("*").eq("account", "coffre"),
     supabase.from("luxus_balances").select("*").order("at", { ascending: false }).limit(20),
+    supabase.from("luxus_days").select("day, trips, net_yango, bonus, commissions").order("day"),
+    supabase.from("luxus_expenses").select("spent_on, category, amount"),
+    supabase.from("luxus_rides").select("day, at_time, net, amount_paid, pickup"),
   ]);
   const days = (dRes.data ?? []) as DayRecord[];
   const rides = (rRes.data ?? []) as Ride[];
@@ -147,6 +150,35 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
   const partRecharge = netCourses + bonus > 0 ? recharges / (netCourses + bonus) : 0;
   const label = `${MOIS[Number(month.slice(5)) - 1]} ${month.slice(0, 4)}`;
   const nextMonth = (() => { const [y, m] = month.split("-").map(Number); const t = new Date(Date.UTC(y, m, 1)); return `${t.getUTCFullYear()}-${String(t.getUTCMonth() + 1).padStart(2, "0")}`; })();
+
+  // --- Depuis le début : un bilan par mois -----------------------------------------
+  type DRow = { day: string; trips: number; net_yango: number; bonus: number; commissions: number };
+  const allDays = ((allD.data ?? []) as DRow[]).filter((d) => d.trips > 0 || d.net_yango > 0);
+  const allExp = (allE.data ?? []) as { spent_on: string; category: string; amount: number }[];
+  const moisListe = [...new Set([...allDays.map((d) => d.day.slice(0, 7)), ...allExp.map((e) => e.spent_on.slice(0, 7))])].sort();
+  const bilan = moisListe.map((m) => {
+    const ds = allDays.filter((d) => d.day.startsWith(m));
+    const es = allExp.filter((e) => e.spent_on.startsWith(m) && !HORS_CHARGES_VARIABLES.has(e.category));
+    const [f] = monthRange(m);
+    const tot = workingDaysInMonth(m);
+    const el = m < today.slice(0, 7) ? tot : m === today.slice(0, 7) ? workingDays(f, today) : 0;
+    const r = resultat({
+      net: sum(ds, (d) => d.net_yango), commissions: sum(ds, (d) => d.commissions), bonus: sum(ds, (d) => d.bonus),
+      chargesVariables: sum(es, (e) => e.amount), salaire: prorata(salaireMois, el, tot), pret: prorata(pretMois, el, tot),
+    });
+    return { m, jours: ds.length, ouvres: el, recharge: sum(es.filter((e) => e.category === "recharge"), (e) => e.amount), ...r };
+  });
+  const cumul = bilan.reduce((a, b) => ({
+    jours: a.jours + b.jours, ouvres: a.ouvres + b.ouvres, netYango: a.netYango + b.netYango, chargesVariables: a.chargesVariables + b.chargesVariables,
+    salaire: a.salaire + b.salaire, exploitation: a.exploitation + b.exploitation, pret: a.pret + b.pret, net: a.net + b.net, recharge: a.recharge + b.recharge,
+  }), { jours: 0, ouvres: 0, netYango: 0, chargesVariables: 0, salaire: 0, exploitation: 0, pret: 0, net: 0, recharge: 0 });
+  // Seuil de rentabilité : jours à travailler par mois au rythme actuel pour couvrir salaire + prêt + réserve
+  const margeJour = cumul.jours ? (cumul.netYango - cumul.recharge) / cumul.jours : 0;
+  const fixesMois = salaireMois + pretMois + (reserve?.monthly_amount ?? 0);
+  const joursSeuil = margeJour > 0 ? fixesMois / margeJour : null;
+
+  const zones = statsZones((allR.data ?? []) as { day: string; at_time: string | null; net: number; amount_paid: number; pickup: string | null }[]);
+  const totalZones = sum(zones, (z) => z.net);
 
   return (
     <div className="space-y-8">
@@ -329,6 +361,75 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
             ))}
           </div>
           <p className="mt-2 text-[11px] text-neutral-500">« Sans temps mort » : on récupère les heures perdues moyennes par jour (au plus 3 h) au net par heure constaté, en rechargeant la nuit ou aux heures creuses.</p>
+        </section>
+      )}
+
+      {/* Depuis le début */}
+      {bilan.length > 0 && (
+        <section aria-labelledby="cumul">
+          <h2 id="cumul" className="mb-1 text-[13px] font-bold uppercase tracking-[0.07em]">Depuis le début</h2>
+          <p className="mb-3 text-[11px] text-neutral-500">Salaire et prêt comptés au prorata des jours ouvrés de chaque mois. Recharges = charges variables principales.</p>
+          <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+            <table className="w-full min-w-[36rem] whitespace-nowrap text-[12px] tabular-nums">
+              <thead>
+                <tr className="border-b border-ink text-left text-[10px] uppercase tracking-[0.06em] text-neutral-500">
+                  <th className="py-2 pr-2">Mois</th><th className="px-2 text-right">Jours</th><th className="px-2 text-right">Net + bonus</th>
+                  <th className="px-2 text-right">Charges var.</th><th className="px-2 text-right">Salaire</th><th className="px-2 text-right">Exploitation</th>
+                  <th className="px-2 text-right">Prêt</th><th className="px-2 text-right">Résultat net</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[...bilan.map((b) => ({ ...b, label: `${MOIS[Number(b.m.slice(5)) - 1]}` })), { ...cumul, label: "Total", m: "total" }].map((b) => (
+                  <tr key={b.m} className={`border-b border-line ${b.m === "total" ? "border-t-2 border-ink font-bold" : ""}`}>
+                    <td className="py-1.5 pr-2 capitalize">{b.label}</td>
+                    <td className="px-2 text-right">{b.jours}/{b.ouvres}</td>
+                    <td className="px-2 text-right">{n(b.netYango)}</td>
+                    <td className="px-2 text-right">{n(b.chargesVariables)}</td>
+                    <td className="px-2 text-right">{n(b.salaire)}</td>
+                    <td className={`px-2 text-right ${b.exploitation < 0 ? "text-rose-700" : "text-emerald-700"}`}>{n(b.exploitation)}</td>
+                    <td className="px-2 text-right">{n(b.pret)}</td>
+                    <td className={`px-2 text-right font-semibold ${b.net < 0 ? "text-rose-700" : "text-emerald-700"}`}>{n(b.net)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="mt-3 border-l-2 border-gold bg-neutral-50 px-3 py-2 text-[13px] leading-relaxed">
+            Par jour travaillé : <strong>{n(cumul.jours ? cumul.netYango / cumul.jours : 0)}</strong> net, dont <strong>{n(cumul.jours ? cumul.recharge / cumul.jours : 0)}</strong> de recharge.
+            {joursSeuil !== null && <> Pour couvrir salaire, prêt et réserve ({n(fixesMois)} / mois), il faut <strong>{Math.ceil(joursSeuil)} jours travaillés par mois</strong> à ce rythme.
+            Taux actuel : {cumul.jours} jours sur {cumul.ouvres} jours ouvrés ({cumul.ouvres ? Math.round((cumul.jours / cumul.ouvres) * 100) : 0} %).</>}
+          </div>
+        </section>
+      )}
+
+      {/* Zones */}
+      {zones.length > 0 && (
+        <section aria-labelledby="zones">
+          <h2 id="zones" className="mb-1 text-[13px] font-bold uppercase tracking-[0.07em]">Zones de départ des courses (depuis le début)</h2>
+          <p className="mb-3 text-[11px] text-neutral-500">Zone déduite de l&apos;adresse de prise en charge. Enchaînement = temps médian jusqu&apos;à la course suivante (trajet compris, hors trous). Échantillons encore petits : à lire comme une tendance.</p>
+          <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+            <table className="w-full min-w-[34rem] whitespace-nowrap text-[12px] tabular-nums">
+              <thead>
+                <tr className="border-b border-ink text-left text-[10px] uppercase tracking-[0.06em] text-neutral-500">
+                  <th className="py-2 pr-2">Zone</th><th className="px-2 text-right">Courses</th><th className="px-2 text-right">Part du net</th>
+                  <th className="px-2 text-right">Net moyen</th><th className="px-2 text-right">≤ 1 000 F</th><th className="px-2 text-right">Enchaînement</th><th className="px-2 text-right">Net / heure</th>
+                </tr>
+              </thead>
+              <tbody>
+                {zones.map((z) => (
+                  <tr key={z.zone} className={`border-b border-line ${z.zone === ZONE_AUTRE ? "text-neutral-500" : ""}`}>
+                    <td className="py-1.5 pr-2 whitespace-normal">{z.zone}</td>
+                    <td className="px-2 text-right">{z.courses}</td>
+                    <td className="px-2 text-right">{totalZones ? Math.round((z.net / totalZones) * 100) : 0} %</td>
+                    <td className="px-2 text-right">{n(z.netMoyen)}</td>
+                    <td className="px-2 text-right">{z.petites}</td>
+                    <td className="px-2 text-right">{z.enchainement === null ? "–" : duree(z.enchainement)}</td>
+                    <td className="px-2 text-right font-semibold">{z.netHeure === null ? "–" : n(z.netHeure)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </section>
       )}
 
