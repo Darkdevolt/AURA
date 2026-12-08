@@ -60,7 +60,7 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
     supabase.from("luxus_cash_moves").select("*").eq("account", "coffre"),
     supabase.from("luxus_balances").select("*").order("at", { ascending: false }).limit(20),
     supabase.from("luxus_days").select("day, trips, net_yango, bonus, commissions").order("day"),
-    supabase.from("luxus_expenses").select("spent_on, category, amount"),
+    supabase.from("luxus_expenses").select("spent_on, category, amount, supplier"),
     supabase.from("luxus_rides").select("day, at_time, net, amount_paid, pickup"),
   ]);
   const days = (dRes.data ?? []) as DayRecord[];
@@ -154,7 +154,11 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
   // --- Depuis le début : un bilan par mois -----------------------------------------
   type DRow = { day: string; trips: number; net_yango: number; bonus: number; commissions: number };
   const allDays = ((allD.data ?? []) as DRow[]).filter((d) => d.trips > 0 || d.net_yango > 0);
-  const allExp = (allE.data ?? []) as { spent_on: string; category: string; amount: number }[];
+  const allExp = (allE.data ?? []) as { spent_on: string; category: string; amount: number; supplier: string | null }[];
+  // Avances du propriétaire : mensualités payées sur son salaire + apports au coffre − remboursements (apport en sortie)
+  const avancesPret = sum(allExp.filter((e) => e.category === "credit" && (e.supplier ?? "").startsWith("Salaire du propriétaire")), (e) => e.amount);
+  const apports = sum(moves.filter((m) => m.kind === "apport"), (m) => (m.direction === "entree" ? m.amount : -m.amount));
+  const duProprietaire = avancesPret + apports;
   const moisListe = [...new Set([...allDays.map((d) => d.day.slice(0, 7)), ...allExp.map((e) => e.spent_on.slice(0, 7))])].sort();
   const bilan = moisListe.map((m) => {
     const ds = allDays.filter((d) => d.day.startsWith(m));
@@ -442,6 +446,12 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
           <Tile label="Solde Yango" value={yango ? fcfa(yango.amount) : "—"} sub={yango ? `le ${new Date(yango.at).toLocaleDateString("fr-FR", { timeZone: "Africa/Dakar" })}` : undefined} />
           <Tile label="Réserve pannes" value={reserve ? `${n(reserve.monthly_amount)} / mois` : "—"} sub={reserve?.cap_amount ? `plafond ${n(reserve.cap_amount)}` : undefined} />
         </div>
+        {duProprietaire > 0 && (
+          <p className="mt-3 border-l-2 border-gold bg-neutral-50 px-3 py-2 text-[13px] leading-relaxed">
+            <strong>La voiture te doit {fcfa(duProprietaire)}</strong> : mensualités du prêt payées sur ton salaire ({n(avancesPret)})
+            {apports !== 0 && <> et apports au coffre ({n(apports)})</>}. Un remboursement se saisit comme un mouvement du coffre « Apport personnel » en sortie.
+          </p>
+        )}
       </section>
 
       <p className="text-[11px] text-neutral-500">
