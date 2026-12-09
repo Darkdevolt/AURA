@@ -274,16 +274,18 @@ export const CASH_KINDS = {
   envoi_chauffeur: "Envoi au chauffeur (recharge / solde Yango)",
   retrait: "Retrait pour une dépense",
   ancien_partenaire: "Versement ancien partenaire",
-  apport: "Apport personnel",
+  apport: "Apport personnel (sortie = remboursement au propriétaire)",
   salaire: "Paiement de salaire",
   avance_salaire: "Avance sur salaire",
   pret: "Mensualité du prêt",
+  transfert: "Virement entre coffres (fonctionnement ↔ réserve)",
   autre: "Autre",
 } as const;
 export type CashKind = keyof typeof CASH_KINDS;
-export type CashAccount = "coffre" | "yango" | "especes";
+export type CashAccount = "coffre" | "reserve" | "yango" | "especes";
 export const CASH_ACCOUNTS: Record<CashAccount, string> = {
-  coffre: "Coffre Wave",
+  coffre: "Coffre Wave (fonctionnement)",
+  reserve: "Coffre Wave Réserve",
   yango: "Solde Yango",
   especes: "Espèces chez le chauffeur",
 };

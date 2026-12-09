@@ -2,7 +2,7 @@ import Link from "next/link";
 import { fcfa, workingDays, workingDaysInMonth } from "@/lib/fleet";
 import { lastMonths, monthRange } from "@/lib/finance";
 import {
-  analyseJour, duree, hhmm, HORS_CHARGES_VARIABLES, projections, prorata, resultat, DEMARRAGE_CIBLE, SEUIL_TROU, statsZones, ZONE_AUTRE, type JourHeures,
+  analyseJour, duree, hhmm, HORS_CHARGES_VARIABLES, projections, prorata, resultat, DEMARRAGE_CIBLE, SEUIL_TROU, repartition, statsZones, ZONE_AUTRE, type JourHeures,
 } from "@/lib/pilotage";
 import { requireAdmin } from "@/lib/supabase/server";
 import { dakarDate } from "@/lib/time";
@@ -57,7 +57,7 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
     supabase.from("luxus_rides").select("day, at_time, net, amount_paid, km").gte("day", from).lte("day", to),
     supabase.from("luxus_expenses").select("*").gte("spent_on", from).lte("spent_on", to),
     supabase.from("luxus_fixed_costs").select("*").eq("active", true),
-    supabase.from("luxus_cash_moves").select("*").eq("account", "coffre"),
+    supabase.from("luxus_cash_moves").select("*").in("account", ["coffre", "reserve"]),
     supabase.from("luxus_balances").select("*").order("at", { ascending: false }).limit(20),
     supabase.from("luxus_days").select("day, trips, net_yango, bonus, commissions").order("day"),
     supabase.from("luxus_expenses").select("spent_on, category, amount, supplier"),
@@ -135,7 +135,7 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
   // --- Trésorerie -------------------------------------------------------------
   const coffre = balances.find((b) => b.account === "coffre");
   const yango = balances.find((b) => b.account === "yango");
-  const coffreCalc = sum(moves, (m) => (m.direction === "entree" ? m.amount : -m.amount));
+  const coffreCalc = sum(moves.filter((m) => m.account === "coffre"), (m) => (m.direction === "entree" ? m.amount : -m.amount));
 
   // --- Graphique net / recharge par jour ---------------------------------------
   const serie = worked.map((d) => ({
@@ -159,6 +159,13 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
   const avancesPret = sum(allExp.filter((e) => e.category === "credit" && (e.supplier ?? "").startsWith("Salaire du propriétaire")), (e) => e.amount);
   const apports = sum(moves.filter((m) => m.kind === "apport"), (m) => (m.direction === "entree" ? m.amount : -m.amount));
   const duProprietaire = avancesPret + apports;
+  // Coffre Réserve : dernier relevé, sinon calculé à partir des mouvements
+  const reserveReleve = balances.find((b) => b.account === "reserve");
+  const reserveCalc = sum(moves.filter((m) => m.account === "reserve"), (m) => (m.direction === "entree" ? m.amount : -m.amount));
+  const reserveSolde = reserveReleve ? reserveReleve.amount : reserveCalc;
+  const cibleCoffre = salaireMois + pretMois + (reserve?.monthly_amount ?? 0);
+  const cibleReserve = reserve?.cap_amount ?? 300000;
+  const rep = repartition({ benefice: Math.round(aDate.net), coffre: coffre?.amount ?? coffreCalc, cibleCoffre, reserve: reserveSolde, cibleReserve, du: duProprietaire });
   const moisListe = [...new Set([...allDays.map((d) => d.day.slice(0, 7)), ...allExp.map((e) => e.spent_on.slice(0, 7))])].sort();
   const bilan = moisListe.map((m) => {
     const ds = allDays.filter((d) => d.day.startsWith(m));
@@ -444,7 +451,23 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
           <Tile label="Coffre (dernier relevé)" value={coffre ? fcfa(coffre.amount) : "—"} sub={coffre ? `le ${new Date(coffre.at).toLocaleString("fr-FR", { timeZone: "Africa/Dakar", dateStyle: "short", timeStyle: "short" })}` : undefined} tone="gold" />
           <Tile label="Coffre calculé" value={fcfa(coffreCalc)} sub={coffre ? `écart ${n(coffre.amount - coffreCalc)}` : undefined} tone={coffre && coffre.amount !== coffreCalc ? "red" : undefined} />
           <Tile label="Solde Yango" value={yango ? fcfa(yango.amount) : "—"} sub={yango ? `le ${new Date(yango.at).toLocaleDateString("fr-FR", { timeZone: "Africa/Dakar" })}` : undefined} />
-          <Tile label="Réserve pannes" value={reserve ? `${n(reserve.monthly_amount)} / mois` : "—"} sub={reserve?.cap_amount ? `plafond ${n(reserve.cap_amount)}` : undefined} />
+          <Tile label="Coffre Réserve" value={fcfa(reserveSolde)} sub={`objectif ${n(cibleReserve)}${reserveReleve ? "" : " · calculé"}`} tone={reserveSolde >= cibleReserve ? "green" : undefined} />
+        </div>
+        <div className="mt-3 border border-line p-3 text-[13px]">
+          <p className="font-semibold">Répartition du bénéfice {isPast ? "de ce mois" : "(estimation sur le résultat à date)"}</p>
+          {aDate.net <= 0 ? (
+            <p className="mt-1 text-neutral-600">Pas de bénéfice ({n(aDate.net)}) : rien à répartir. Tout reste dans le coffre.</p>
+          ) : (
+            <ul className="mt-1 space-y-0.5 tabular-nums">
+              <li>Garder dans le coffre de fonctionnement : <strong>{n(rep.garderCoffre)}</strong> <span className="text-neutral-500">(cible {n(cibleCoffre)})</span></li>
+              <li>Virer vers le Coffre Réserve : <strong>{n(rep.versReserve)}</strong></li>
+              <li>Te rembourser : <strong className="text-emerald-700">{n(rep.versProprietaire)}</strong></li>
+            </ul>
+          )}
+          <p className="mt-2 text-[11px] text-neutral-500">
+            Ordre : coffre jusqu&apos;à un mois de charges fixes, puis réserve jusqu&apos;à {n(cibleReserve)}, puis moitié pour toi (jusqu&apos;à ce que la voiture ne te doive plus rien), moitié en réserve.
+            Un virement vers la réserve se saisit en deux mouvements « Virement entre coffres » : sortie du coffre, entrée dans la réserve.
+          </p>
         </div>
         {duProprietaire > 0 && (
           <p className="mt-3 border-l-2 border-gold bg-neutral-50 px-3 py-2 text-[13px] leading-relaxed">

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { analyseJour, duree, hhmm, projections, prorata, resultat, statsZones, toMinutes, zoneOf } from "@/lib/pilotage";
+import { analyseJour, duree, hhmm, projections, prorata, repartition, resultat, statsZones, toMinutes, zoneOf } from "@/lib/pilotage";
 
 describe("heures", () => {
   it("convertit les heures", () => {
@@ -75,5 +75,19 @@ describe("zones", () => {
     expect(mz.petites).toBe(1);
     expect(mz.enchainement).toBe(20); // le trou de 160 min vers Yoff n'est pas compté
     expect(s[0].zone).toBe("Yoff / Ouest Foire / Aéroport");
+  });
+});
+
+describe("répartition du bénéfice", () => {
+  const base = { cibleCoffre: 280000, cibleReserve: 300000, du: 313266 };
+  it("rien à répartir en cas de perte", () => {
+    expect(repartition({ ...base, benefice: -5000, coffre: 0, reserve: 0 })).toEqual({ garderCoffre: 0, versReserve: 0, versProprietaire: 0 });
+  });
+  it("remplit d'abord le coffre puis la réserve", () => {
+    expect(repartition({ ...base, benefice: 100000, coffre: 230000, reserve: 0 })).toEqual({ garderCoffre: 50000, versReserve: 50000, versProprietaire: 0 });
+  });
+  it("partage ensuite moitié-moitié, plafonné à ce qui est dû", () => {
+    expect(repartition({ ...base, benefice: 100000, coffre: 300000, reserve: 300000 })).toEqual({ garderCoffre: 0, versReserve: 50000, versProprietaire: 50000 });
+    expect(repartition({ ...base, du: 10000, benefice: 100000, coffre: 300000, reserve: 300000 })).toEqual({ garderCoffre: 0, versReserve: 90000, versProprietaire: 10000 });
   });
 });

@@ -215,3 +215,27 @@ export function statsZones(rides: { day: string; at_time: string | null; net: nu
     };
   }).sort((a, b) => b.net - a.net);
 }
+
+export interface Repartition {
+  garderCoffre: number;
+  versReserve: number;
+  versProprietaire: number;
+}
+
+/**
+ * Répartition du bénéfice d'un mois :
+ * 1. compléter le coffre de fonctionnement jusqu'à sa cible (≈ un mois de charges fixes) ;
+ * 2. compléter la réserve jusqu'à son plafond ;
+ * 3. partager le reste : moitié au propriétaire (dans la limite de ce que la voiture lui doit), moitié en réserve.
+ */
+export function repartition(p: { benefice: number; coffre: number; cibleCoffre: number; reserve: number; cibleReserve: number; du: number }): Repartition {
+  if (p.benefice <= 0) return { garderCoffre: 0, versReserve: 0, versProprietaire: 0 };
+  let reste = p.benefice;
+  const garderCoffre = Math.min(reste, Math.max(0, p.cibleCoffre - p.coffre));
+  reste -= garderCoffre;
+  let versReserve = Math.min(reste, Math.max(0, p.cibleReserve - p.reserve));
+  reste -= versReserve;
+  const versProprietaire = Math.min(Math.floor(reste / 2), Math.max(0, p.du));
+  versReserve += reste - versProprietaire;
+  return { garderCoffre, versReserve, versProprietaire };
+}
