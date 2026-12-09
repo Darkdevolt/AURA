@@ -163,7 +163,8 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
   const reserveReleve = balances.find((b) => b.account === "reserve");
   const reserveCalc = sum(moves.filter((m) => m.account === "reserve"), (m) => (m.direction === "entree" ? m.amount : -m.amount));
   const reserveSolde = reserveReleve ? reserveReleve.amount : reserveCalc;
-  const cibleCoffre = salaireMois + pretMois + (reserve?.monthly_amount ?? 0);
+  // Règle (9/12) : plus de 20 000 fixes par mois ; tout le bénéfice au-delà du mois de charges va à la réserve jusqu'au plafond.
+  const cibleCoffre = salaireMois + pretMois;
   const cibleReserve = reserve?.cap_amount ?? 300000;
   const rep = repartition({ benefice: Math.round(aDate.net), coffre: coffre?.amount ?? coffreCalc, cibleCoffre, reserve: reserveSolde, cibleReserve, du: duProprietaire });
   const moisListe = [...new Set([...allDays.map((d) => d.day.slice(0, 7)), ...allExp.map((e) => e.spent_on.slice(0, 7))])].sort();
@@ -183,9 +184,9 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
     jours: a.jours + b.jours, ouvres: a.ouvres + b.ouvres, netYango: a.netYango + b.netYango, chargesVariables: a.chargesVariables + b.chargesVariables,
     salaire: a.salaire + b.salaire, exploitation: a.exploitation + b.exploitation, pret: a.pret + b.pret, net: a.net + b.net, recharge: a.recharge + b.recharge,
   }), { jours: 0, ouvres: 0, netYango: 0, chargesVariables: 0, salaire: 0, exploitation: 0, pret: 0, net: 0, recharge: 0 });
-  // Seuil de rentabilité : jours à travailler par mois au rythme actuel pour couvrir salaire + prêt + réserve
+  // Seuil de rentabilité : jours à travailler par mois au rythme actuel pour couvrir salaire + prêt
   const margeJour = cumul.jours ? (cumul.netYango - cumul.recharge) / cumul.jours : 0;
-  const fixesMois = salaireMois + pretMois + (reserve?.monthly_amount ?? 0);
+  const fixesMois = salaireMois + pretMois;
   const joursSeuil = margeJour > 0 ? fixesMois / margeJour : null;
 
   const zones = statsZones((allR.data ?? []) as { day: string; at_time: string | null; net: number; amount_paid: number; pickup: string | null }[]);
@@ -407,7 +408,7 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
           </div>
           <div className="mt-3 border-l-2 border-gold bg-neutral-50 px-3 py-2 text-[13px] leading-relaxed">
             Par jour travaillé : <strong>{n(cumul.jours ? cumul.netYango / cumul.jours : 0)}</strong> net, dont <strong>{n(cumul.jours ? cumul.recharge / cumul.jours : 0)}</strong> de recharge.
-            {joursSeuil !== null && <> Pour couvrir salaire, prêt et réserve ({n(fixesMois)} / mois), il faut <strong>{Math.ceil(joursSeuil)} jours travaillés par mois</strong> à ce rythme.
+            {joursSeuil !== null && <> Pour couvrir salaire et prêt ({n(fixesMois)} / mois), il faut <strong>{Math.ceil(joursSeuil)} jours travaillés par mois</strong> à ce rythme.
             Taux actuel : {cumul.jours} jours sur {cumul.ouvres} jours ouvrés ({cumul.ouvres ? Math.round((cumul.jours / cumul.ouvres) * 100) : 0} %).</>}
           </div>
         </section>
@@ -465,7 +466,7 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
             </ul>
           )}
           <p className="mt-2 text-[11px] text-neutral-500">
-            Ordre : coffre jusqu&apos;à un mois de charges fixes, puis réserve jusqu&apos;à {n(cibleReserve)}, puis moitié pour toi (jusqu&apos;à ce que la voiture ne te doive plus rien), moitié en réserve.
+            Ordre : coffre jusqu&apos;à un mois de salaire + prêt, puis <strong>tout le reste</strong> vers la réserve jusqu&apos;à {n(cibleReserve)} (pas de montant fixe par mois), puis moitié pour toi (jusqu&apos;à ce que la voiture ne te doive plus rien), moitié en réserve.
             Un virement vers la réserve se saisit en deux mouvements « Virement entre coffres » : sortie du coffre, entrée dans la réserve.
           </p>
         </div>
