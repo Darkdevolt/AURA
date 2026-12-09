@@ -58,6 +58,7 @@ export default function JourneeForm({ date, vehicleId, vehicles, existing, exist
   const [cash, setCash] = useState(s(existing?.cash_collected));
   const [comm, setComm] = useState(s(existing?.commissions));
   const [bonus, setBonus] = useState(s(existing?.bonus));
+  const [autres, setAutres] = useState(s(existing?.other_income));
   const [netEdited, setNetEdited] = useState(existing ? String(existing.net_yango) : "");
   const [topup, setTopup] = useState(s(existing?.yango_topup));
   const [yBal, setYBal] = useState(s(existing?.yango_balance));
@@ -82,7 +83,7 @@ export default function JourneeForm({ date, vehicleId, vehicles, existing, exist
   const mvIn = existingMoves.filter((m) => m.account !== "yango" && m.direction === "entree" && m.kind === "versement_chauffeur").reduce((t, m) => t + m.amount, 0);
   const mvOut = existingMoves.filter((m) => m.account === "coffre" && m.direction === "sortie" && (m.kind === "envoi_chauffeur" || m.kind === "retrait")).reduce((t, m) => t + m.amount, 0);
   const gap = dayGap({
-    cashCollected: num(cash),
+    cashCollected: num(cash) + num(autres),
     recharges: exR + recharges.reduce((t, r) => t + num(r.amount), 0),
     yangoTopup: num(topup),
     otherExpenses: exO + others.reduce((t, o) => t + num(o.amount), 0),
@@ -101,6 +102,7 @@ export default function JourneeForm({ date, vehicleId, vehicles, existing, exist
         cash_collected: num(cash),
         commissions: num(comm),
         bonus: num(bonus),
+        other_income: num(autres),
         net_yango: net,
         yango_topup: num(topup),
         yango_balance: orNull(yBal),
@@ -148,6 +150,7 @@ export default function JourneeForm({ date, vehicleId, vehicles, existing, exist
           <Field label="Encaissé (espèces)" value={cash} onChange={setCash} />
           <Field label="Commissions" value={comm} onChange={setComm} hint="Service + partenaire" />
           <Field label="Bonus Yango" value={bonus} onChange={setBonus} />
+          <Field label="Autres applis (InDrive…), encaissé" value={autres} onChange={setAutres} />
           <div className="col-span-2">
             <Field label="Net Yango" value={netEdited === "" ? String(netAuto) : netEdited} onChange={setNetEdited}
               hint={netEdited === "" ? "Calculé : encaissé − commissions. Modifiable si Yango affiche autre chose." : "Saisi à la main"} />

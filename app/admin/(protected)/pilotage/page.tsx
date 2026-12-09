@@ -59,11 +59,12 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
     supabase.from("luxus_fixed_costs").select("*").eq("active", true),
     supabase.from("luxus_cash_moves").select("*").in("account", ["coffre", "reserve"]),
     supabase.from("luxus_balances").select("*").order("at", { ascending: false }).limit(20),
-    supabase.from("luxus_days").select("day, trips, net_yango, bonus, commissions").order("day"),
+    supabase.from("luxus_days").select("day, trips, net_yango, bonus, commissions, other_income").order("day"),
     supabase.from("luxus_expenses").select("spent_on, category, amount, supplier"),
     supabase.from("luxus_rides").select("day, at_time, net, amount_paid, pickup"),
   ]);
-  const days = (dRes.data ?? []) as DayRecord[];
+  // Les revenus des autres applis (InDrive…) comptent comme du net de courses
+  const days = ((dRes.data ?? []) as DayRecord[]).map((d) => ({ ...d, net_yango: d.net_yango + (d.other_income ?? 0) }));
   const rides = (rRes.data ?? []) as Ride[];
   const expenses = (eRes.data ?? []) as Expense[];
   const fixed = (fRes.data ?? []) as FixedCost[];
@@ -153,7 +154,7 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
 
   // --- Depuis le début : un bilan par mois -----------------------------------------
   type DRow = { day: string; trips: number; net_yango: number; bonus: number; commissions: number };
-  const allDays = ((allD.data ?? []) as DRow[]).filter((d) => d.trips > 0 || d.net_yango > 0);
+  const allDays = ((allD.data ?? []) as (DRow & { other_income?: number })[]).map((d) => ({ ...d, net_yango: d.net_yango + (d.other_income ?? 0) })).filter((d) => d.trips > 0 || d.net_yango > 0);
   const allExp = (allE.data ?? []) as { spent_on: string; category: string; amount: number; supplier: string | null }[];
   // Avances du propriétaire : mensualités payées sur son salaire + apports au coffre − remboursements (apport en sortie)
   const avancesPret = sum(allExp.filter((e) => e.category === "credit" && (e.supplier ?? "").startsWith("Salaire du propriétaire")), (e) => e.amount);

@@ -26,6 +26,7 @@ export interface JourneeInput {
   cash_collected: number;
   commissions: number;
   bonus: number;
+  other_income?: number;
   net_yango: number;
   yango_topup: number;
   yango_balance: number | null;
@@ -61,6 +62,7 @@ export async function saveJournee(input: JourneeInput): Promise<{ ok: boolean; m
       cash_collected: pos(input.cash_collected),
       commissions: pos(input.commissions),
       bonus: pos(input.bonus),
+      other_income: pos(input.other_income ?? 0),
       net_yango: int(input.net_yango),
       yango_topup: pos(input.yango_topup),
       yango_balance: input.yango_balance === null ? null : int(input.yango_balance),

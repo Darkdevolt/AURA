@@ -261,6 +261,7 @@ export interface DayRecord {
   commissions: number;
   net_yango: number;
   bonus: number;
+  other_income?: number;
   yango_topup: number;
   yango_balance: number | null;
   km_start: number | null;

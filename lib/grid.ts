@@ -44,6 +44,7 @@ export const GRID_TABLES: Record<string, GridTable> = {
       { key: "commissions", label: "Commissions", type: "int", w: 6.5, sum: true },
       { key: "net_yango", label: "Net Yango", type: "int", w: 6.5, sum: true },
       { key: "bonus", label: "Bonus", type: "int", w: 5.5, sum: true },
+      { key: "other_income", label: "Autres applis (InDrive…)", type: "int", w: 6.5, sum: true },
       { key: "yango_topup", label: "Rech. solde Yango", type: "int", w: 6.5, sum: true },
       { key: "yango_balance", label: "Solde Yango soir", type: "int", w: 6.5 },
       { key: "km_start", label: "Km début", type: "int", w: 6 },

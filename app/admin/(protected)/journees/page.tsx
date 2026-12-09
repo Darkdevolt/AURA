@@ -65,7 +65,7 @@ export default async function DaysPage({ searchParams }: { searchParams: Promise
       topup: d?.yango_topup ?? 0,
       vaultOut,
       vaultIn: vaultIn + otherIn,
-      gap: d ? dayGap({ cashCollected: d.cash_collected, recharges, yangoTopup: d.yango_topup, otherExpenses: others, vaultOut, vaultIn }) : null,
+      gap: d ? dayGap({ cashCollected: d.cash_collected + (d.other_income ?? 0), recharges, yangoTopup: d.yango_topup, otherExpenses: others, vaultOut, vaultIn }) : null,
       notes: d?.notes ?? mv.map((m) => m.note).filter(Boolean).join(" · ") ?? null,
     };
   });
