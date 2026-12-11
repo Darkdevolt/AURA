@@ -81,13 +81,20 @@ describe("zones", () => {
 describe("répartition du bénéfice", () => {
   const base = { cibleCoffre: 280000, cibleReserve: 300000, du: 313266 };
   it("rien à répartir en cas de perte", () => {
-    expect(repartition({ ...base, benefice: -5000, coffre: 0, reserve: 0 })).toEqual({ garderCoffre: 0, versReserve: 0, versProprietaire: 0 });
+    expect(repartition({ ...base, benefice: -5000, coffre: 0, reserve: 0 })).toEqual({ garderCoffre: 0, versReserve: 0, versProprietaire: 0, rembourseFrais: 0 });
   });
   it("remplit d'abord le coffre puis la réserve", () => {
-    expect(repartition({ ...base, benefice: 100000, coffre: 230000, reserve: 0 })).toEqual({ garderCoffre: 50000, versReserve: 50000, versProprietaire: 0 });
+    expect(repartition({ ...base, benefice: 100000, coffre: 230000, reserve: 0 })).toEqual({ garderCoffre: 50000, versReserve: 50000, versProprietaire: 0, rembourseFrais: 0 });
   });
   it("partage ensuite moitié-moitié, plafonné à ce qui est dû", () => {
-    expect(repartition({ ...base, benefice: 100000, coffre: 300000, reserve: 300000 })).toEqual({ garderCoffre: 0, versReserve: 50000, versProprietaire: 50000 });
-    expect(repartition({ ...base, du: 10000, benefice: 100000, coffre: 300000, reserve: 300000 })).toEqual({ garderCoffre: 0, versReserve: 90000, versProprietaire: 10000 });
+    expect(repartition({ ...base, benefice: 100000, coffre: 300000, reserve: 300000 })).toEqual({ garderCoffre: 0, versReserve: 50000, versProprietaire: 50000, rembourseFrais: 0 });
+    expect(repartition({ ...base, du: 10000, benefice: 100000, coffre: 300000, reserve: 300000 })).toEqual({ garderCoffre: 0, versReserve: 90000, versProprietaire: 10000, rembourseFrais: 0 });
+  });
+  it("rembourse les avances de frais avant la réserve", () => {
+    // coffre à compléter de 20 000, puis 20 000 d'avances de frais, puis réserve
+    expect(repartition({ ...base, benefice: 60000, coffre: 236633, cibleCoffre: 256633, reserve: 0, avancesFrais: 20000 }))
+      .toEqual({ garderCoffre: 20000, versReserve: 20000, versProprietaire: 20000, rembourseFrais: 20000 });
+    expect(repartition({ ...base, benefice: 30000, coffre: 256633, cibleCoffre: 256633, reserve: 0, avancesFrais: 20000 }))
+      .toEqual({ garderCoffre: 0, versReserve: 10000, versProprietaire: 20000, rembourseFrais: 20000 });
   });
 });

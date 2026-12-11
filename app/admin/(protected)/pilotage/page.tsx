@@ -167,7 +167,7 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
   // Règle (9/12) : plus de 20 000 fixes par mois ; tout le bénéfice au-delà du mois de charges va à la réserve jusqu'au plafond.
   const cibleCoffre = salaireMois + pretMois;
   const cibleReserve = reserve?.cap_amount ?? 300000;
-  const rep = repartition({ benefice: Math.round(aDate.net), coffre: coffre?.amount ?? coffreCalc, cibleCoffre, reserve: reserveSolde, cibleReserve, du: duProprietaire });
+  const rep = repartition({ benefice: Math.round(aDate.net), coffre: coffre?.amount ?? coffreCalc, cibleCoffre, reserve: reserveSolde, cibleReserve, du: avancesPret, avancesFrais: Math.max(0, apports) });
   const moisListe = [...new Set([...allDays.map((d) => d.day.slice(0, 7)), ...allExp.map((e) => e.spent_on.slice(0, 7))])].sort();
   const bilan = moisListe.map((m) => {
     const ds = allDays.filter((d) => d.day.startsWith(m));
@@ -463,18 +463,18 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
             <ul className="mt-1 space-y-0.5 tabular-nums">
               <li>Garder dans le coffre de fonctionnement : <strong>{n(rep.garderCoffre)}</strong> <span className="text-neutral-500">(cible {n(cibleCoffre)})</span></li>
               <li>Virer vers le Coffre Réserve : <strong>{n(rep.versReserve)}</strong></li>
-              <li>Te rembourser : <strong className="text-emerald-700">{n(rep.versProprietaire)}</strong></li>
+              <li>Te rembourser : <strong className="text-emerald-700">{n(rep.versProprietaire)}</strong>{rep.rembourseFrais > 0 && <span className="text-neutral-500"> (dont {n(rep.rembourseFrais)} d&apos;avances de frais)</span>}</li>
             </ul>
           )}
           <p className="mt-2 text-[11px] text-neutral-500">
-            Ordre : coffre jusqu&apos;à un mois de salaire + prêt, puis <strong>tout le reste</strong> vers la réserve jusqu&apos;à {n(cibleReserve)} (pas de montant fixe par mois), puis moitié pour toi (jusqu&apos;à ce que la voiture ne te doive plus rien), moitié en réserve.
+            Ordre : coffre jusqu&apos;à un mois de salaire + prêt, puis remboursement de tes <strong>avances de frais</strong> (réparations payées de ta poche), puis <strong>tout le reste</strong> vers la réserve jusqu&apos;à {n(cibleReserve)} (pas de montant fixe par mois), puis moitié pour toi (jusqu&apos;à ce que les mensualités payées sur ton salaire soient remboursées), moitié en réserve.
             Un virement vers la réserve se saisit en deux mouvements « Virement entre coffres » : sortie du coffre, entrée dans la réserve.
           </p>
         </div>
         {duProprietaire > 0 && (
           <p className="mt-3 border-l-2 border-gold bg-neutral-50 px-3 py-2 text-[13px] leading-relaxed">
             <strong>La voiture te doit {fcfa(duProprietaire)}</strong> : mensualités du prêt payées sur ton salaire ({n(avancesPret)})
-            {apports !== 0 && <> et apports au coffre ({n(apports)})</>}. Un remboursement se saisit comme un mouvement du coffre « Apport personnel » en sortie.
+            {apports !== 0 && <> et avances de frais ({n(apports)})</>}. Un remboursement se saisit comme un mouvement du coffre « Apport personnel » en sortie.
           </p>
         )}
       </section>

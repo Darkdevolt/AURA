@@ -220,22 +220,27 @@ export interface Repartition {
   garderCoffre: number;
   versReserve: number;
   versProprietaire: number;
+  /** Part de versProprietaire qui rembourse des avances de frais (réparations payées de sa poche) */
+  rembourseFrais: number;
 }
 
 /**
  * Répartition du bénéfice d'un mois :
  * 1. compléter le coffre de fonctionnement jusqu'à sa cible (≈ un mois de charges fixes) ;
- * 2. compléter la réserve jusqu'à son plafond ;
- * 3. partager le reste : moitié au propriétaire (dans la limite de ce que la voiture lui doit), moitié en réserve.
+ * 2. rembourser en priorité les avances de frais du propriétaire (réparations payées de sa poche) ;
+ * 3. compléter la réserve jusqu'à son plafond ;
+ * 4. partager le reste : moitié au propriétaire (dans la limite de ce que la voiture lui doit), moitié en réserve.
  */
-export function repartition(p: { benefice: number; coffre: number; cibleCoffre: number; reserve: number; cibleReserve: number; du: number }): Repartition {
-  if (p.benefice <= 0) return { garderCoffre: 0, versReserve: 0, versProprietaire: 0 };
+export function repartition(p: { benefice: number; coffre: number; cibleCoffre: number; reserve: number; cibleReserve: number; du: number; avancesFrais?: number }): Repartition {
+  if (p.benefice <= 0) return { garderCoffre: 0, versReserve: 0, versProprietaire: 0, rembourseFrais: 0 };
   let reste = p.benefice;
   const garderCoffre = Math.min(reste, Math.max(0, p.cibleCoffre - p.coffre));
   reste -= garderCoffre;
+  const rembourseFrais = Math.min(reste, Math.max(0, p.avancesFrais ?? 0));
+  reste -= rembourseFrais;
   let versReserve = Math.min(reste, Math.max(0, p.cibleReserve - p.reserve));
   reste -= versReserve;
-  const versProprietaire = Math.min(Math.floor(reste / 2), Math.max(0, p.du));
-  versReserve += reste - versProprietaire;
-  return { garderCoffre, versReserve, versProprietaire };
+  const part = Math.min(Math.floor(reste / 2), Math.max(0, p.du));
+  versReserve += reste - part;
+  return { garderCoffre, versReserve, versProprietaire: rembourseFrais + part, rembourseFrais };
 }
