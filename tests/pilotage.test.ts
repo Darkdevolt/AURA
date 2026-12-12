@@ -98,3 +98,18 @@ describe("répartition du bénéfice", () => {
       .toEqual({ garderCoffre: 0, versReserve: 10000, versProprietaire: 20000, rembourseFrais: 20000 });
   });
 });
+
+describe("autres charges fixes", () => {
+  it("retire le parking du résultat d'exploitation", () => {
+    const r = resultat({ net: 300000, commissions: 50000, bonus: 0, chargesVariables: 100000, salaire: 100000, pret: 156633, autresFixes: 30000 });
+    expect(r.autresFixes).toBe(30000);
+    expect(r.exploitation).toBe(70000);
+    expect(r.net).toBe(70000 - 156633);
+  });
+  it("le compte dans les projections", () => {
+    const base = { netAcquis: 100000, chargesVariablesAcquises: 30000, joursTravailles: 4, joursOuvresEcoules: 4, joursOuvresRestants: 0, netParHeure: 0, heuresPerduesParJour: 0, salaireMois: 100000, pretMois: 156633 };
+    const sans = projections(base)[1].resultatMois;
+    const avec = projections({ ...base, autresFixesMois: 30000 })[1].resultatMois;
+    expect(sans - avec).toBe(30000);
+  });
+});

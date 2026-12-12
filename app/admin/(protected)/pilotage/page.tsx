@@ -81,6 +81,10 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
     .reduce((s, f) => s + f.monthly_amount, 0);
   const salaireMois = fixe("salaire");
   const pretMois = fixe("pret");
+  // Autres charges fixes actives (parking de Bargny…) : tout ce qui compte dans le résultat, hors salaire et prêt
+  const autresFixesPour = (f0: string, t0: string) => fixed.filter((f) => f.kind !== "salaire" && f.kind !== "pret" && f.in_result && (!f.starts_on || f.starts_on <= t0) && (!f.ends_on || f.ends_on >= f0))
+    .reduce((s, f) => s + f.monthly_amount, 0);
+  const autresMois = autresFixesPour(from, to);
   const reserve = fixed.find((f) => f.kind === "entretien" && f.in_result);
 
   // --- Journées travaillées ----------------------------------------------------
@@ -100,6 +104,7 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
   const aDate = resultat({
     net: netCourses, commissions, bonus, chargesVariables,
     salaire: prorata(salaireMois, ecoules, ouvres), pret: prorata(pretMois, ecoules, ouvres),
+    autresFixes: prorata(autresMois, ecoules, ouvres),
   });
 
   // --- Heures : première course, trous, heures perdues ------------------------
@@ -130,7 +135,7 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
   const scen = projections({
     netAcquis: netCourses + bonus, chargesVariablesAcquises: chargesVariables, joursTravailles: worked.length,
     joursOuvresEcoules: ecoules, joursOuvresRestants: restants, netParHeure,
-    heuresPerduesParJour: jh.length ? perdues / 60 / jh.length : 0, salaireMois, pretMois,
+    heuresPerduesParJour: jh.length ? perdues / 60 / jh.length : 0, salaireMois, pretMois, autresFixesMois: autresMois,
   });
 
   // --- Trésorerie -------------------------------------------------------------
@@ -165,19 +170,20 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
   const reserveCalc = sum(moves.filter((m) => m.account === "reserve"), (m) => (m.direction === "entree" ? m.amount : -m.amount));
   const reserveSolde = reserveReleve ? reserveReleve.amount : reserveCalc;
   // Règle (9/12) : plus de 20 000 fixes par mois ; tout le bénéfice au-delà du mois de charges va à la réserve jusqu'au plafond.
-  const cibleCoffre = salaireMois + pretMois;
+  const cibleCoffre = salaireMois + pretMois + autresMois;
   const cibleReserve = reserve?.cap_amount ?? 300000;
   const rep = repartition({ benefice: Math.round(aDate.net), coffre: coffre?.amount ?? coffreCalc, cibleCoffre, reserve: reserveSolde, cibleReserve, du: avancesPret, avancesFrais: Math.max(0, apports) });
   const moisListe = [...new Set([...allDays.map((d) => d.day.slice(0, 7)), ...allExp.map((e) => e.spent_on.slice(0, 7))])].sort();
   const bilan = moisListe.map((m) => {
     const ds = allDays.filter((d) => d.day.startsWith(m));
     const es = allExp.filter((e) => e.spent_on.startsWith(m) && !HORS_CHARGES_VARIABLES.has(e.category));
-    const [f] = monthRange(m);
+    const [f, t] = monthRange(m);
     const tot = workingDaysInMonth(m);
     const el = m < today.slice(0, 7) ? tot : m === today.slice(0, 7) ? workingDays(f, today) : 0;
     const r = resultat({
       net: sum(ds, (d) => d.net_yango), commissions: sum(ds, (d) => d.commissions), bonus: sum(ds, (d) => d.bonus),
       chargesVariables: sum(es, (e) => e.amount), salaire: prorata(salaireMois, el, tot), pret: prorata(pretMois, el, tot),
+      autresFixes: prorata(autresFixesPour(f, t), el, tot),
     });
     return { m, jours: ds.length, ouvres: el, recharge: sum(es.filter((e) => e.category === "recharge"), (e) => e.amount), ...r };
   });
@@ -187,7 +193,7 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
   }), { jours: 0, ouvres: 0, netYango: 0, chargesVariables: 0, salaire: 0, exploitation: 0, pret: 0, net: 0, recharge: 0 });
   // Seuil de rentabilité : jours à travailler par mois au rythme actuel pour couvrir salaire + prêt
   const margeJour = cumul.jours ? (cumul.netYango - cumul.recharge) / cumul.jours : 0;
-  const fixesMois = salaireMois + pretMois;
+  const fixesMois = salaireMois + pretMois + autresMois;
   const joursSeuil = margeJour > 0 ? fixesMois / margeJour : null;
 
   const zones = statsZones((allR.data ?? []) as { day: string; at_time: string | null; net: number; amount_paid: number; pickup: string | null }[]);
@@ -216,7 +222,7 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
         <div className="cells grid-cols-2 sm:grid-cols-4">
           <Tile label="Chiffre d'affaires" value={fcfa(aDate.ca)} sub={`Courses ${n(aDate.courses)} + bonus ${n(bonus)}`} tone="gold" />
           <Tile label="Net Yango" value={fcfa(aDate.netYango)} sub={`Commissions Yango ${n(commissions)} (${aDate.courses ? Math.round((commissions / aDate.courses) * 100) : 0} %)`} />
-          <Tile label="Résultat d'exploitation" value={fcfa(aDate.exploitation)} tone={aDate.exploitation < 0 ? "red" : "green"} sub="Net − charges variables − salaire" />
+          <Tile label="Résultat d'exploitation" value={fcfa(aDate.exploitation)} tone={aDate.exploitation < 0 ? "red" : "green"} sub="Net − charges variables − salaire − charges fixes" />
           <Tile label="Résultat net" value={fcfa(aDate.net)} tone={aDate.net < 0 ? "red" : "green"} sub="Après mensualité du prêt" />
         </div>
         <div className="-mx-4 mt-3 overflow-x-auto px-4 sm:mx-0 sm:px-0">
@@ -230,6 +236,7 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
                 ["= Net Yango", aDate.netYango, "font-bold"],
                 [`− Charges variables (recharges ${n(recharges)}, entretien, lavage…)`, -chargesVariables, ""],
                 [`− Salaire chauffeur${isCurrent ? ` (prorata ${ecoules}/${ouvres} j)` : ""}`, -aDate.salaire, ""],
+                ...(autresMois > 0 ? [[`− Autres charges fixes (${n(autresMois)} / mois : parking…)${isCurrent ? ` (prorata ${ecoules}/${ouvres} j)` : ""}`, -aDate.autresFixes, ""]] : []),
                 ["= Résultat d'exploitation", aDate.exploitation, "font-bold"],
                 [`− Mensualité du prêt${isCurrent ? ` (prorata ${ecoules}/${ouvres} j)` : ""}`, -aDate.pret, ""],
                 ["= Résultat net", aDate.net, "font-bold border-t-2 border-ink"],
@@ -361,7 +368,7 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
         <section aria-labelledby="proj">
           <h2 id="proj" className="mb-1 text-[13px] font-bold uppercase tracking-[0.07em]">{isCurrent ? "Projection de fin de mois" : "Si le mois avait été travaillé à ce rythme"}</h2>
           <p className="mb-3 text-[11px] text-neutral-500">
-            {isCurrent ? `${restants} jours ouvrés restants` : "Mois terminé"} · taux d&apos;activité constaté {ecoules ? Math.round(Math.min(1, worked.length / ecoules) * 100) : 0} % ({worked.length} jours travaillés sur {ecoules} jours ouvrés) · salaire {n(salaireMois)} et prêt {n(pretMois)} comptés en entier.
+            {isCurrent ? `${restants} jours ouvrés restants` : "Mois terminé"} · taux d&apos;activité constaté {ecoules ? Math.round(Math.min(1, worked.length / ecoules) * 100) : 0} % ({worked.length} jours travaillés sur {ecoules} jours ouvrés) · salaire {n(salaireMois)}, prêt {n(pretMois)}{autresMois > 0 && <> et autres charges fixes {n(autresMois)}</>} comptés en entier.
           </p>
           <div className="cells grid-cols-1 sm:grid-cols-3">
             {scen.map((s) => (
@@ -409,7 +416,7 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
           </div>
           <div className="mt-3 border-l-2 border-gold bg-neutral-50 px-3 py-2 text-[13px] leading-relaxed">
             Par jour travaillé : <strong>{n(cumul.jours ? cumul.netYango / cumul.jours : 0)}</strong> net, dont <strong>{n(cumul.jours ? cumul.recharge / cumul.jours : 0)}</strong> de recharge.
-            {joursSeuil !== null && <> Pour couvrir salaire et prêt ({n(fixesMois)} / mois), il faut <strong>{Math.ceil(joursSeuil)} jours travaillés par mois</strong> à ce rythme.
+            {joursSeuil !== null && <> Pour couvrir les charges fixes ({n(fixesMois)} / mois), il faut <strong>{Math.ceil(joursSeuil)} jours travaillés par mois</strong> à ce rythme.
             Taux actuel : {cumul.jours} jours sur {cumul.ouvres} jours ouvrés ({cumul.ouvres ? Math.round((cumul.jours / cumul.ouvres) * 100) : 0} %).</>}
           </div>
         </section>
@@ -467,7 +474,7 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
             </ul>
           )}
           <p className="mt-2 text-[11px] text-neutral-500">
-            Ordre : coffre jusqu&apos;à un mois de salaire + prêt, puis remboursement de tes <strong>avances de frais</strong> (réparations payées de ta poche), puis <strong>tout le reste</strong> vers la réserve jusqu&apos;à {n(cibleReserve)} (pas de montant fixe par mois), puis moitié pour toi (jusqu&apos;à ce que les mensualités payées sur ton salaire soient remboursées), moitié en réserve.
+            Ordre : coffre jusqu&apos;à un mois de charges fixes (salaire, prêt, parking…), puis remboursement de tes <strong>avances de frais</strong> (réparations payées de ta poche), puis <strong>tout le reste</strong> vers la réserve jusqu&apos;à {n(cibleReserve)} (pas de montant fixe par mois), puis moitié pour toi (jusqu&apos;à ce que les mensualités payées sur ton salaire soient remboursées), moitié en réserve.
             Un virement vers la réserve se saisit en deux mouvements « Virement entre coffres » : sortie du coffre, entrée dans la réserve.
           </p>
         </div>

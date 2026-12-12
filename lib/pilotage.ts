@@ -84,6 +84,8 @@ export interface Resultat {
   netYango: number;
   chargesVariables: number;
   salaire: number;
+  /** Autres charges fixes du mois (parking…), hors salaire et prêt */
+  autresFixes: number;
   /** résultat d'exploitation = net Yango − charges variables − salaire */
   exploitation: number;
   pret: number;
@@ -91,10 +93,11 @@ export interface Resultat {
   net: number;
 }
 
-export function resultat(p: { net: number; commissions: number; bonus: number; chargesVariables: number; salaire: number; pret: number }): Resultat {
+export function resultat(p: { net: number; commissions: number; bonus: number; chargesVariables: number; salaire: number; pret: number; autresFixes?: number }): Resultat {
   const courses = p.net + p.commissions;
   const netYango = p.net + p.bonus;
-  const exploitation = netYango - p.chargesVariables - p.salaire;
+  const autresFixes = p.autresFixes ?? 0;
+  const exploitation = netYango - p.chargesVariables - p.salaire - autresFixes;
   return {
     courses,
     bonus: p.bonus,
@@ -103,6 +106,7 @@ export function resultat(p: { net: number; commissions: number; bonus: number; c
     netYango,
     chargesVariables: p.chargesVariables,
     salaire: p.salaire,
+    autresFixes,
     exploitation,
     pret: p.pret,
     net: exploitation - p.pret,
@@ -136,6 +140,7 @@ export function projections(p: {
   heuresPerduesParJour: number;
   salaireMois: number;
   pretMois: number;
+  autresFixesMois?: number; // autres charges fixes (parking…)
 }): Scenario[] {
   const moyenne = p.joursTravailles ? p.netAcquis / p.joursTravailles : 0;
   const chargesParJour = p.joursTravailles ? p.chargesVariablesAcquises / p.joursTravailles : 0;
@@ -145,7 +150,7 @@ export function projections(p: {
   const make = (key: Scenario["key"], label: string, netParJour: number): Scenario => {
     const netMois = p.netAcquis + netParJour * aVenir;
     const charges = p.chargesVariablesAcquises + chargesParJour * aVenir;
-    return { key, label, netParJour, netMois, resultatMois: netMois - charges - p.salaireMois - p.pretMois };
+    return { key, label, netParJour, netMois, resultatMois: netMois - charges - p.salaireMois - p.pretMois - (p.autresFixesMois ?? 0) };
   };
   return [
     make("prudent", "Prudent (−15 %)", moyenne * 0.85),
