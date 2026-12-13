@@ -84,20 +84,23 @@ export interface Resultat {
   netYango: number;
   chargesVariables: number;
   salaire: number;
+  /** Prime du chauffeur (part variable du salaire) */
+  prime: number;
   /** Autres charges fixes du mois (parking…), hors salaire et prêt */
   autresFixes: number;
-  /** résultat d'exploitation = net Yango − charges variables − salaire */
+  /** résultat d'exploitation = net Yango − charges variables − salaire − prime − autres charges fixes */
   exploitation: number;
   pret: number;
   /** résultat net = exploitation − mensualité du prêt */
   net: number;
 }
 
-export function resultat(p: { net: number; commissions: number; bonus: number; chargesVariables: number; salaire: number; pret: number; autresFixes?: number }): Resultat {
+export function resultat(p: { net: number; commissions: number; bonus: number; chargesVariables: number; salaire: number; pret: number; autresFixes?: number; prime?: number }): Resultat {
   const courses = p.net + p.commissions;
   const netYango = p.net + p.bonus;
   const autresFixes = p.autresFixes ?? 0;
-  const exploitation = netYango - p.chargesVariables - p.salaire - autresFixes;
+  const prime = p.prime ?? 0;
+  const exploitation = netYango - p.chargesVariables - p.salaire - prime - autresFixes;
   return {
     courses,
     bonus: p.bonus,
@@ -106,6 +109,7 @@ export function resultat(p: { net: number; commissions: number; bonus: number; c
     netYango,
     chargesVariables: p.chargesVariables,
     salaire: p.salaire,
+    prime,
     autresFixes,
     exploitation,
     pret: p.pret,
@@ -122,6 +126,10 @@ export interface Scenario {
   netParJour: number;
   /** projection du mois complet */
   netMois: number;
+  /** jours travaillés attendus sur le mois complet */
+  joursMois: number;
+  /** prime du chauffeur projetée sur le mois */
+  prime: number;
   resultatMois: number;
 }
 
@@ -141,6 +149,8 @@ export function projections(p: {
   salaireMois: number;
   pretMois: number;
   autresFixesMois?: number; // autres charges fixes (parking…)
+  /** règle de prime du chauffeur (seuil en F / jour, taux en %) */
+  prime?: { seuil: number; taux: number };
 }): Scenario[] {
   const moyenne = p.joursTravailles ? p.netAcquis / p.joursTravailles : 0;
   const chargesParJour = p.joursTravailles ? p.chargesVariablesAcquises / p.joursTravailles : 0;
@@ -150,13 +160,51 @@ export function projections(p: {
   const make = (key: Scenario["key"], label: string, netParJour: number): Scenario => {
     const netMois = p.netAcquis + netParJour * aVenir;
     const charges = p.chargesVariablesAcquises + chargesParJour * aVenir;
-    return { key, label, netParJour, netMois, resultatMois: netMois - charges - p.salaireMois - p.pretMois - (p.autresFixesMois ?? 0) };
+    const joursMois = p.joursTravailles + aVenir;
+    const prime = p.prime ? primeChauffeur({ total: netMois, jours: joursMois, ...p.prime }).prime : 0;
+    return { key, label, netParJour, netMois, joursMois, prime, resultatMois: netMois - charges - p.salaireMois - prime - p.pretMois - (p.autresFixesMois ?? 0) };
   };
   return [
     make("prudent", "Prudent (−15 %)", moyenne * 0.85),
     make("actuel", "Rythme actuel", moyenne),
     make("sans_temps_mort", "Sans temps mort", moyenne + gain),
   ];
+}
+
+/** Règle de prime par défaut : 25 % de ce qui dépasse 30 000 F par jour travaillé en moyenne */
+export const PRIME_DEFAUT = { seuil: 30000, taux: 25 };
+
+export interface Prime {
+  jours: number;
+  /** net + bonus encaissés sur les jours travaillés (montants après frais Yango) */
+  total: number;
+  /** moyenne par jour travaillé */
+  moyenne: number;
+  seuil: number;
+  /** taux en % */
+  taux: number;
+  /** total au-dessus du seuil = (moyenne − seuil) × jours, 0 si la moyenne est sous le seuil */
+  depassement: number;
+  /** prime à verser, arrondie au franc */
+  prime: number;
+  /** ce qu'il manque par jour en moyenne pour toucher une prime (0 si déjà au-dessus) */
+  manqueParJour: number;
+}
+
+/**
+ * Prime mensuelle du chauffeur : taux × (moyenne journalière − seuil) × jours travaillés,
+ * soit taux × (total − seuil × jours). Rien si la moyenne ne dépasse pas le seuil.
+ * Ex. : 26 jours à 35 000 F de moyenne, seuil 30 000 F, 25 % → 32 500 F.
+ */
+export function primeChauffeur(p: { total: number; jours: number; seuil: number; taux: number }): Prime {
+  const jours = Math.max(0, p.jours);
+  const moyenne = jours ? p.total / jours : 0;
+  const depassement = jours ? Math.max(0, p.total - p.seuil * jours) : 0;
+  return {
+    jours, total: p.total, moyenne, seuil: p.seuil, taux: p.taux, depassement,
+    prime: Math.round((depassement * p.taux) / 100),
+    manqueParJour: Math.max(0, p.seuil - moyenne),
+  };
 }
 
 /** Part d'une charge fixe mensuelle à date (au prorata des jours ouvrés écoulés) */

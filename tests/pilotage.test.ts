@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { analyseJour, duree, hhmm, projections, prorata, repartition, resultat, statsZones, toMinutes, zoneOf } from "@/lib/pilotage";
+import { analyseJour, duree, hhmm, primeChauffeur, PRIME_DEFAUT, projections, prorata, repartition, resultat, statsZones, toMinutes, zoneOf } from "@/lib/pilotage";
 
 describe("heures", () => {
   it("convertit les heures", () => {
@@ -111,5 +111,43 @@ describe("autres charges fixes", () => {
     const sans = projections(base)[1].resultatMois;
     const avec = projections({ ...base, autresFixesMois: 30000 })[1].resultatMois;
     expect(sans - avec).toBe(30000);
+  });
+});
+
+describe("prime du chauffeur", () => {
+  const regle = PRIME_DEFAUT; // 30 000 F / jour, 25 %
+  it("25 % de ce qui dépasse 30 000 F par jour en moyenne", () => {
+    // 26 jours à 35 000 F de moyenne : 25 % × 5 000 × 26
+    expect(primeChauffeur({ total: 35000 * 26, jours: 26, ...regle }).prime).toBe(32500);
+    expect(primeChauffeur({ total: 40000 * 26, jours: 26, ...regle }).prime).toBe(65000);
+  });
+  it("rien sous le seuil, et ce qu'il manque par jour", () => {
+    const p = primeChauffeur({ total: 253167, jours: 11, ...regle });
+    expect(p.prime).toBe(0);
+    expect(p.moyenne).toBeCloseTo(23015.18, 1);
+    expect(p.manqueParJour).toBeCloseTo(30000 - 23015.18, 1);
+  });
+  it("aucun jour travaillé", () => {
+    expect(primeChauffeur({ total: 0, jours: 0, ...regle }).prime).toBe(0);
+  });
+  it("seuil et taux modifiables", () => {
+    expect(primeChauffeur({ total: 35000 * 20, jours: 20, seuil: 25000, taux: 10 }).prime).toBe(20000);
+  });
+  it("est retirée du résultat d'exploitation", () => {
+    const r = resultat({ net: 900000, commissions: 0, bonus: 10000, chargesVariables: 100000, salaire: 100000, pret: 156633, prime: 32500 });
+    expect(r.prime).toBe(32500);
+    expect(r.exploitation).toBe(910000 - 100000 - 100000 - 32500);
+  });
+  it("est projetée sur le mois complet", () => {
+    // 10 jours à 35 000 F, 16 jours à venir au même rythme → 26 jours à 35 000 F
+    const s = projections({
+      netAcquis: 350000, chargesVariablesAcquises: 0, joursTravailles: 10, joursOuvresEcoules: 10, joursOuvresRestants: 16,
+      netParHeure: 0, heuresPerduesParJour: 0, salaireMois: 100000, pretMois: 0, prime: regle,
+    });
+    expect(s[1].joursMois).toBe(26);
+    expect(s[1].prime).toBe(32500);
+    expect(s[1].resultatMois).toBe(35000 * 26 - 100000 - 32500);
+    // prudent : 16 jours à 29 750 F → moyenne du mois 31 769 F → 25 % × 46 000
+    expect(s[0].prime).toBe(11500);
   });
 });

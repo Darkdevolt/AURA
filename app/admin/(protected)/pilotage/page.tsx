@@ -2,8 +2,9 @@ import Link from "next/link";
 import { fcfa, workingDays, workingDaysInMonth } from "@/lib/fleet";
 import { lastMonths, monthRange } from "@/lib/finance";
 import {
-  analyseJour, duree, hhmm, HORS_CHARGES_VARIABLES, projections, prorata, resultat, DEMARRAGE_CIBLE, SEUIL_TROU, repartition, statsZones, ZONE_AUTRE, type JourHeures,
+  analyseJour, duree, hhmm, HORS_CHARGES_VARIABLES, primeChauffeur, PRIME_DEFAUT, projections, prorata, resultat, DEMARRAGE_CIBLE, SEUIL_TROU, repartition, statsZones, ZONE_AUTRE, type JourHeures,
 } from "@/lib/pilotage";
+import PrimeForm from "@/components/admin/PrimeForm";
 import { requireAdmin } from "@/lib/supabase/server";
 import { dakarDate } from "@/lib/time";
 import type { Balance, CashMove, DayRecord, Expense, FixedCost } from "@/lib/types";
@@ -52,7 +53,7 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
   const [from, to] = monthRange(month);
   const prev = lastMonths(month, 2)[0];
 
-  const [dRes, rRes, eRes, fRes, mRes, bRes, allD, allE, allR] = await Promise.all([
+  const [dRes, rRes, eRes, fRes, mRes, bRes, allD, allE, allR, sRes] = await Promise.all([
     supabase.from("luxus_days").select("*").gte("day", from).lte("day", to).order("day"),
     supabase.from("luxus_rides").select("day, at_time, net, amount_paid, km").gte("day", from).lte("day", to),
     supabase.from("luxus_expenses").select("*").gte("spent_on", from).lte("spent_on", to),
@@ -62,7 +63,14 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
     supabase.from("luxus_days").select("day, trips, net_yango, bonus, commissions, other_income").order("day"),
     supabase.from("luxus_expenses").select("spent_on, category, amount, supplier"),
     supabase.from("luxus_rides").select("day, at_time, net, amount_paid, pickup"),
+    supabase.from("luxus_settings").select("driver_bonus_threshold, driver_bonus_rate").maybeSingle(),
   ]);
+  // Règle de prime du chauffeur (Réglages de la prime, plus bas sur cette page)
+  const cfgPrime = sRes.data as { driver_bonus_threshold?: number | string | null; driver_bonus_rate?: number | string | null } | null;
+  const regle = {
+    seuil: Number(cfgPrime?.driver_bonus_threshold ?? PRIME_DEFAUT.seuil),
+    taux: Number(cfgPrime?.driver_bonus_rate ?? PRIME_DEFAUT.taux),
+  };
   // Les revenus des autres applis (InDrive…) comptent comme du net de courses
   const days = ((dRes.data ?? []) as DayRecord[]).map((d) => ({ ...d, net_yango: d.net_yango + (d.other_income ?? 0) }));
   const rides = (rRes.data ?? []) as Ride[];
@@ -101,10 +109,13 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
   const rechargesAvecKwh = sum(expenses.filter((e) => e.category === "recharge" && e.kwh), (e) => e.amount);
   const peage = sum(expenses.filter((e) => (e.category as string) === "peage"), (e) => e.amount);
 
+  // Prime du chauffeur : sur le net (déjà après frais Yango) + bonus des jours travaillés du mois
+  const prime = primeChauffeur({ total: netCourses + bonus, jours: worked.length, ...regle });
+
   const aDate = resultat({
     net: netCourses, commissions, bonus, chargesVariables,
     salaire: prorata(salaireMois, ecoules, ouvres), pret: prorata(pretMois, ecoules, ouvres),
-    autresFixes: prorata(autresMois, ecoules, ouvres),
+    autresFixes: prorata(autresMois, ecoules, ouvres), prime: prime.prime,
   });
 
   // --- Heures : première course, trous, heures perdues ------------------------
@@ -135,7 +146,7 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
   const scen = projections({
     netAcquis: netCourses + bonus, chargesVariablesAcquises: chargesVariables, joursTravailles: worked.length,
     joursOuvresEcoules: ecoules, joursOuvresRestants: restants, netParHeure,
-    heuresPerduesParJour: jh.length ? perdues / 60 / jh.length : 0, salaireMois, pretMois, autresFixesMois: autresMois,
+    heuresPerduesParJour: jh.length ? perdues / 60 / jh.length : 0, salaireMois, pretMois, autresFixesMois: autresMois, prime: regle,
   });
 
   // --- Trésorerie -------------------------------------------------------------
@@ -184,13 +195,14 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
       net: sum(ds, (d) => d.net_yango), commissions: sum(ds, (d) => d.commissions), bonus: sum(ds, (d) => d.bonus),
       chargesVariables: sum(es, (e) => e.amount), salaire: prorata(salaireMois, el, tot), pret: prorata(pretMois, el, tot),
       autresFixes: prorata(autresFixesPour(f, t), el, tot),
+      prime: primeChauffeur({ total: sum(ds, (d) => d.net_yango + d.bonus), jours: ds.length, ...regle }).prime,
     });
     return { m, jours: ds.length, ouvres: el, recharge: sum(es.filter((e) => e.category === "recharge"), (e) => e.amount), ...r };
   });
   const cumul = bilan.reduce((a, b) => ({
     jours: a.jours + b.jours, ouvres: a.ouvres + b.ouvres, netYango: a.netYango + b.netYango, chargesVariables: a.chargesVariables + b.chargesVariables,
-    salaire: a.salaire + b.salaire, exploitation: a.exploitation + b.exploitation, pret: a.pret + b.pret, net: a.net + b.net, recharge: a.recharge + b.recharge,
-  }), { jours: 0, ouvres: 0, netYango: 0, chargesVariables: 0, salaire: 0, exploitation: 0, pret: 0, net: 0, recharge: 0 });
+    salaire: a.salaire + b.salaire, prime: a.prime + b.prime, exploitation: a.exploitation + b.exploitation, pret: a.pret + b.pret, net: a.net + b.net, recharge: a.recharge + b.recharge,
+  }), { jours: 0, ouvres: 0, netYango: 0, chargesVariables: 0, salaire: 0, prime: 0, exploitation: 0, pret: 0, net: 0, recharge: 0 });
   // Seuil de rentabilité : jours à travailler par mois au rythme actuel pour couvrir salaire + prêt
   const margeJour = cumul.jours ? (cumul.netYango - cumul.recharge) / cumul.jours : 0;
   const fixesMois = salaireMois + pretMois + autresMois;
@@ -222,7 +234,7 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
         <div className="cells grid-cols-2 sm:grid-cols-4">
           <Tile label="Chiffre d'affaires" value={fcfa(aDate.ca)} sub={`Courses ${n(aDate.courses)} + bonus ${n(bonus)}`} tone="gold" />
           <Tile label="Net Yango" value={fcfa(aDate.netYango)} sub={`Commissions Yango ${n(commissions)} (${aDate.courses ? Math.round((commissions / aDate.courses) * 100) : 0} %)`} />
-          <Tile label="Résultat d'exploitation" value={fcfa(aDate.exploitation)} tone={aDate.exploitation < 0 ? "red" : "green"} sub="Net − charges variables − salaire − charges fixes" />
+          <Tile label="Résultat d'exploitation" value={fcfa(aDate.exploitation)} tone={aDate.exploitation < 0 ? "red" : "green"} sub="Net − charges variables − salaire et prime − charges fixes" />
           <Tile label="Résultat net" value={fcfa(aDate.net)} tone={aDate.net < 0 ? "red" : "green"} sub="Après mensualité du prêt" />
         </div>
         <div className="-mx-4 mt-3 overflow-x-auto px-4 sm:mx-0 sm:px-0">
@@ -236,6 +248,7 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
                 ["= Net Yango", aDate.netYango, "font-bold"],
                 [`− Charges variables (recharges ${n(recharges)}, entretien, lavage…)`, -chargesVariables, ""],
                 [`− Salaire chauffeur${isCurrent ? ` (prorata ${ecoules}/${ouvres} j)` : ""}`, -aDate.salaire, ""],
+                [`− Prime chauffeur (${regle.taux.toLocaleString("fr-FR")} % au-delà de ${n(regle.seuil)} F / jour)`, -aDate.prime, ""],
                 ...(autresMois > 0 ? [[`− Autres charges fixes (${n(autresMois)} / mois : parking…)${isCurrent ? ` (prorata ${ecoules}/${ouvres} j)` : ""}`, -aDate.autresFixes, ""]] : []),
                 ["= Résultat d'exploitation", aDate.exploitation, "font-bold"],
                 [`− Mensualité du prêt${isCurrent ? ` (prorata ${ecoules}/${ouvres} j)` : ""}`, -aDate.pret, ""],
@@ -250,6 +263,38 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
           </table>
         </div>
         {peage > 0 && <p className="mt-2 text-[12px] text-neutral-500">Péage ({n(peage)}) : frais personnel, non compté dans les charges du véhicule.</p>}
+      </section>
+
+      {/* Paie du chauffeur */}
+      <section aria-labelledby="paie">
+        <h2 id="paie" className="mb-1 text-[13px] font-bold uppercase tracking-[0.07em]">
+          Paie du chauffeur {isCurrent ? `au ${ddmm(today)}` : "du mois"}
+        </h2>
+        <p className="mb-3 text-[11px] text-neutral-500">
+          Prime = {regle.taux.toLocaleString("fr-FR")} % de ce qui dépasse {n(regle.seuil)} F par jour travaillé en moyenne, multiplié par le nombre de jours travaillés.
+          Moyenne calculée sur le net enregistré (déjà après frais Yango) + bonus.
+        </p>
+        <div className="cells grid-cols-2 sm:grid-cols-4">
+          <Tile label="Jours travaillés" value={String(prime.jours)} sub={`sur ${ecoules} jours ouvrés${isCurrent ? " écoulés" : ""}`} />
+          <Tile label="Moyenne par jour" value={fcfa(prime.moyenne)} sub={`Seuil de prime : ${n(regle.seuil)}`} tone={prime.jours && prime.moyenne > regle.seuil ? "green" : undefined} />
+          <Tile label={isCurrent ? "Prime à date" : "Prime du mois"} value={fcfa(prime.prime)}
+            sub={prime.prime > 0
+              ? `${regle.taux.toLocaleString("fr-FR")} % × ${n(prime.moyenne - regle.seuil)} × ${prime.jours} j`
+              : prime.jours ? `Il manque ${n(prime.manqueParJour)} F par jour en moyenne` : "Aucun jour travaillé"}
+            tone={prime.prime > 0 ? "green" : undefined} />
+          <Tile label="À lui verser" value={fcfa(aDate.salaire + prime.prime)} tone="gold"
+            sub={`Salaire ${n(aDate.salaire)}${isCurrent ? ` (prorata ${ecoules}/${ouvres} j)` : ""} + prime ${n(prime.prime)}`} />
+        </div>
+        {isCurrent && worked.length > 0 && (
+          <p className="mt-3 border-l-2 border-gold bg-neutral-50 px-3 py-2 text-[13px] leading-relaxed">
+            Estimation fin de mois, si le rythme actuel continue (environ {Math.round(scen[1].joursMois)} jours travaillés à {n(scen[1].netParJour)} F) :
+            prime <strong>{n(scen[1].prime)}</strong>, soit <strong>{n(salaireMois + scen[1].prime)}</strong> à verser avec le salaire complet de {n(salaireMois)}.
+          </p>
+        )}
+        <details className="mt-3 border border-line p-3">
+          <summary className="cursor-pointer text-[12px] font-semibold uppercase tracking-[0.05em]">Modifier la règle de prime</summary>
+          <div className="mt-3"><PrimeForm seuil={regle.seuil} taux={regle.taux} /></div>
+        </details>
       </section>
 
       {/* Objectifs */}
@@ -368,7 +413,7 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
         <section aria-labelledby="proj">
           <h2 id="proj" className="mb-1 text-[13px] font-bold uppercase tracking-[0.07em]">{isCurrent ? "Projection de fin de mois" : "Si le mois avait été travaillé à ce rythme"}</h2>
           <p className="mb-3 text-[11px] text-neutral-500">
-            {isCurrent ? `${restants} jours ouvrés restants` : "Mois terminé"} · taux d&apos;activité constaté {ecoules ? Math.round(Math.min(1, worked.length / ecoules) * 100) : 0} % ({worked.length} jours travaillés sur {ecoules} jours ouvrés) · salaire {n(salaireMois)}, prêt {n(pretMois)}{autresMois > 0 && <> et autres charges fixes {n(autresMois)}</>} comptés en entier.
+            {isCurrent ? `${restants} jours ouvrés restants` : "Mois terminé"} · taux d&apos;activité constaté {ecoules ? Math.round(Math.min(1, worked.length / ecoules) * 100) : 0} % ({worked.length} jours travaillés sur {ecoules} jours ouvrés) · salaire {n(salaireMois)} (+ prime selon le rythme), prêt {n(pretMois)}{autresMois > 0 && <> et autres charges fixes {n(autresMois)}</>} comptés en entier.
           </p>
           <div className="cells grid-cols-1 sm:grid-cols-3">
             {scen.map((s) => (
@@ -376,6 +421,7 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
                 <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-neutral-500">{s.label}</p>
                 <p className="mt-1 text-[12px] text-neutral-600">{n(s.netParJour)} net / jour travaillé</p>
                 <p className="mt-2 text-[12px]">Net du mois : <strong className="tabular-nums">{n(s.netMois)}</strong></p>
+                <p className="text-[12px]">Prime chauffeur : <strong className="tabular-nums">{n(s.prime)}</strong></p>
                 <p className="text-[12px]">Résultat net : <strong className={`tabular-nums ${s.resultatMois < 0 ? "text-rose-700" : "text-emerald-700"}`}>{n(s.resultatMois)}</strong></p>
               </div>
             ))}
@@ -390,11 +436,11 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
           <h2 id="cumul" className="mb-1 text-[13px] font-bold uppercase tracking-[0.07em]">Depuis le début</h2>
           <p className="mb-3 text-[11px] text-neutral-500">Salaire et prêt comptés au prorata des jours ouvrés de chaque mois. Recharges = charges variables principales.</p>
           <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
-            <table className="w-full min-w-[36rem] whitespace-nowrap text-[12px] tabular-nums">
+            <table className="w-full min-w-[40rem] whitespace-nowrap text-[12px] tabular-nums">
               <thead>
                 <tr className="border-b border-ink text-left text-[10px] uppercase tracking-[0.06em] text-neutral-500">
                   <th className="py-2 pr-2">Mois</th><th className="px-2 text-right">Jours</th><th className="px-2 text-right">Net + bonus</th>
-                  <th className="px-2 text-right">Charges var.</th><th className="px-2 text-right">Salaire</th><th className="px-2 text-right">Exploitation</th>
+                  <th className="px-2 text-right">Charges var.</th><th className="px-2 text-right">Salaire</th><th className="px-2 text-right">Prime</th><th className="px-2 text-right">Exploitation</th>
                   <th className="px-2 text-right">Prêt</th><th className="px-2 text-right">Résultat net</th>
                 </tr>
               </thead>
@@ -406,6 +452,7 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
                     <td className="px-2 text-right">{n(b.netYango)}</td>
                     <td className="px-2 text-right">{n(b.chargesVariables)}</td>
                     <td className="px-2 text-right">{n(b.salaire)}</td>
+                    <td className="px-2 text-right">{n(b.prime)}</td>
                     <td className={`px-2 text-right ${b.exploitation < 0 ? "text-rose-700" : "text-emerald-700"}`}>{n(b.exploitation)}</td>
                     <td className="px-2 text-right">{n(b.pret)}</td>
                     <td className={`px-2 text-right font-semibold ${b.net < 0 ? "text-rose-700" : "text-emerald-700"}`}>{n(b.net)}</td>

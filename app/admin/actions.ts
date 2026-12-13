@@ -447,3 +447,19 @@ export async function saveLoan(_: ActionResult | null, form: FormData): Promise<
   revalidatePath("/admin", "layout");
   return { ok: true, message: "Prêt enregistré." };
 }
+
+/** Règle de prime du chauffeur (Pilotage) : seuil par jour travaillé et taux */
+export async function savePrime(_: ActionResult | null, form: FormData): Promise<ActionResult> {
+  const supabase = await admin();
+  const seuil = Number(String(form.get("seuil") ?? "").replace(/\s/g, ""));
+  const taux = Number(String(form.get("taux") ?? "").replace(/\s/g, "").replace(",", "."));
+  if (!Number.isInteger(seuil) || seuil < 0) return { ok: false, message: "Seuil invalide (en F par jour)." };
+  if (!Number.isFinite(taux) || taux < 0 || taux > 100) return { ok: false, message: "Taux invalide (entre 0 et 100 %)." };
+  const { error } = await supabase
+    .from("luxus_settings")
+    .update({ driver_bonus_threshold: seuil, driver_bonus_rate: Math.round(taux * 100) / 100, updated_at: new Date().toISOString() })
+    .eq("id", true);
+  if (error) return { ok: false, message: error.message };
+  revalidatePath("/admin", "layout");
+  return { ok: true, message: "Règle de prime enregistrée." };
+}

@@ -54,7 +54,7 @@ export async function getBusyWithCharging(from: number, to: number, settings: Se
 
 /** Paramètres publics transmis au navigateur (sans limites anti-spam). */
 export function publicSettings(s: Settings) {
-  const { max_active_per_phone: _a, max_per_ip_per_day: _b, ntfy_topic: _c, noshow_fee: _d, noshow_block_after: _e, ...rest } = s;
+  const { max_active_per_phone: _a, max_per_ip_per_day: _b, ntfy_topic: _c, noshow_fee: _d, noshow_block_after: _e, driver_bonus_threshold: _f, driver_bonus_rate: _g, ...rest } = s;
   return rest;
 }
 export type PublicSettings = ReturnType<typeof publicSettings>;

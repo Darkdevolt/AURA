@@ -76,6 +76,10 @@ export interface Settings {
   range_km: number;
   disposal_km_per_hour: number;
   charge_windows: ChargeWindow[];
+  /** Prime chauffeur : seuil en F par jour travaillé (moyenne du mois) */
+  driver_bonus_threshold?: number;
+  /** Prime chauffeur : taux en % de ce qui dépasse le seuil */
+  driver_bonus_rate?: number;
 }
 
 /** Pause de recharge récurrente (heure de Dakar), chaque jour d'ouverture. */
