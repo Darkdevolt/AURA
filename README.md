@@ -30,6 +30,8 @@ Mobile-first, en français, sans paiement en ligne (paiement à la fin de la cou
 | --- | --- |
 | Prise en charge | 500 FCFA |
 | Prix par km | 300 FCFA |
+| Longs trajets | réglable : au-delà de N km, les km suivants coûtent moins cher (0 = pas de baisse) |
+| Heures de pointe | réglable : majoration en % selon l'heure de départ, jours et plages au choix (jamais sur AIBD ni les forfaits) |
 | Course minimum | 1 000 FCFA |
 | Arrondi | aux 100 FCFA supérieurs |
 | Forfait Aéroport AIBD | 15 000 FCFA (si départ ou arrivée à moins de 3 km de l'AIBD) |

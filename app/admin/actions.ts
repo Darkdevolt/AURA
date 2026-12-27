@@ -79,6 +79,7 @@ export async function deleteBlock(form: FormData) {
 
 const INT_FIELDS = [
   "pickup_fee", "price_per_km", "min_fare", "round_to", "airport_fixed_price", "slot_minutes",
+  "long_km_from", "long_price_per_km", "peak_percent",
   "approach_minutes", "margin_minutes", "min_notice_minutes", "max_days_ahead",
   "max_active_per_phone", "max_per_ip_per_day",
   "half_day_hours", "half_day_price", "full_day_hours", "full_day_price",
@@ -104,6 +105,17 @@ export async function updateSettings(_: ActionResult | null, form: FormData): Pr
     windows.push({ start: a, end: b, label: String(form.get(`charge_label_${i}`) ?? "").slice(0, 40) || "Recharge" });
   }
   patch.charge_windows = windows;
+  if ((patch.peak_percent as number) > 100) return { ok: false, message: "Majoration des heures de pointe : 100 % maximum." };
+  const peaks = [];
+  for (let i = 0; i < 3; i++) {
+    const a = String(form.get(`peak_start_${i}`) ?? "");
+    const b = String(form.get(`peak_end_${i}`) ?? "");
+    if (!a && !b) continue;
+    if (!/^\d{2}:\d{2}$/.test(a) || !/^\d{2}:\d{2}$/.test(b) || b <= a) return { ok: false, message: `Heure de pointe ${i + 1} : heures invalides.` };
+    peaks.push({ start: a, end: b });
+  }
+  patch.peak_windows = peaks;
+  patch.peak_days = form.getAll("peak_days").map(Number).filter((d) => d >= 0 && d <= 6);
   if ((patch.noshow_wait_minutes as number) > 60) return { ok: false, message: "Délai d'attente : 60 minutes maximum." };
   if ((patch.noshow_block_after as number) > 10) return { ok: false, message: "Seuil d'absences : 10 maximum." };
   patch.half_day_enabled = form.get("half_day_enabled") === "on";

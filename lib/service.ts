@@ -22,10 +22,10 @@ export function serviceEnabled(service: ServiceKind, s: ServiceSettings): boolea
 }
 
 /** Prix d'une prestation : forfait pour la mise à disposition, calcul au km pour une course. */
-export function servicePrice(service: ServiceKind, s: ServiceSettings, distanceKm = 0, pickup?: LatLng, dropoff?: LatLng) {
-  if (service === "journee") return { price: s.full_day_price, airport: false };
-  if (service === "demi_journee") return { price: s.half_day_price, airport: false };
-  return computePrice(distanceKm, s, pickup, dropoff);
+export function servicePrice(service: ServiceKind, s: ServiceSettings, distanceKm = 0, pickup?: LatLng, dropoff?: LatLng, startAt?: number) {
+  if (service === "journee") return { price: s.full_day_price, airport: false, peak: false };
+  if (service === "demi_journee") return { price: s.half_day_price, airport: false, peak: false };
+  return computePrice(distanceKm, s, pickup, dropoff, startAt);
 }
 
 /** Kilomètres consommés par une prestation (approche comprise), pour le calcul d'autonomie. */

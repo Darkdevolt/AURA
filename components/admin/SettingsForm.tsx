@@ -30,6 +30,25 @@ export default function SettingsForm({ s }: { s: Settings }) {
         <label className="flex min-h-11 items-end gap-2 pb-3 text-[15px]">
           <input type="checkbox" name="airport_enabled" defaultChecked={s.airport_enabled} className="h-5 w-5" /> Forfait AIBD actif
         </label>
+        <p className="label col-span-2 mt-2">Longs trajets</p>
+        <Num name="long_km_from" label="Prix réduit à partir de" value={s.long_km_from} suffix="km" />
+        <Num name="long_price_per_km" label="Prix du km ensuite" value={s.long_price_per_km} suffix="FCFA, 0 = pas de baisse" />
+        <p className="label col-span-2 mt-2">Heures de pointe</p>
+        <Num name="peak_percent" label="Majoration" value={s.peak_percent} suffix="%, 0 = aucune" />
+        <div className="col-span-2 flex flex-wrap gap-2">
+          {DAYS.map((d, i) => (
+            <label key={d} className="chip gap-1.5 border-neutral-300">
+              <input type="checkbox" name="peak_days" value={i} defaultChecked={s.peak_days.includes(i)} className="h-4 w-4" /> {d}
+            </label>
+          ))}
+        </div>
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="col-span-2 grid grid-cols-2 gap-2">
+            <input type="time" step={1800} name={`peak_start_${i}`} aria-label={`Début heure de pointe ${i + 1}`} defaultValue={s.peak_windows[i]?.start ?? ""} className="input" />
+            <input type="time" step={1800} name={`peak_end_${i}`} aria-label={`Fin heure de pointe ${i + 1}`} defaultValue={s.peak_windows[i]?.end ?? ""} className="input" />
+          </div>
+        ))}
+        <p className="col-span-2 text-xs text-neutral-500">La majoration suit l&apos;heure de départ. Elle ne touche ni le forfait AIBD, ni la demi-journée, ni la journée.</p>
       </fieldset>
 
       <fieldset className="card grid grid-cols-2 gap-3">

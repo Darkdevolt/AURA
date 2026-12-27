@@ -57,7 +57,7 @@ export async function POST(req: Request) {
     ]);
     if (!serviceEnabled(service, settings)) return jsonError("Cette prestation n'est pas proposée pour le moment.");
     if (disposal) route.durationMin = disposalMinutes(service, settings);
-    const { price } = servicePrice(service, settings, route.distanceKm, pickup, dropoff);
+    const { price } = servicePrice(service, settings, route.distanceKm, pickup, dropoff, startAt);
     const blockedUntil = startAt + blockMinutes(route.durationMin, settings) * 60_000;
 
     const busy = await getBusyWithCharging(startAt - 12 * 3600_000, blockedUntil, settings);

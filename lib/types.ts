@@ -47,6 +47,15 @@ export interface Settings {
   price_per_km: number;
   min_fare: number;
   round_to: number;
+  /** Longs trajets : au-delà de ce nombre de km… */
+  long_km_from: number;
+  /** …chaque km supplémentaire coûte ce prix (0 = même prix au km partout) */
+  long_price_per_km: number;
+  /** Majoration aux heures de pointe, en % (0 = aucune) */
+  peak_percent: number;
+  /** Jours concernés par les heures de pointe (0 = dimanche) */
+  peak_days: number[];
+  peak_windows: PeakWindow[];
   airport_enabled: boolean;
   airport_fixed_price: number;
   open_time: string; // "08:00:00"
@@ -82,6 +91,12 @@ export interface Settings {
   driver_bonus_rate?: number;
 }
 
+/** Heures de pointe (heure de Dakar) : début inclus, fin exclue. */
+export interface PeakWindow {
+  start: string; // "08:00"
+  end: string; // "09:30"
+}
+
 /** Pause de recharge récurrente (heure de Dakar), chaque jour d'ouverture. */
 export interface ChargeWindow {
   start: string; // "13:00"
@@ -94,6 +109,11 @@ export const DEFAULT_SETTINGS: Settings = {
   price_per_km: 300,
   min_fare: 1000,
   round_to: 100,
+  long_km_from: 5,
+  long_price_per_km: 0,
+  peak_percent: 0,
+  peak_days: [1, 2, 3, 4, 5],
+  peak_windows: [],
   airport_enabled: true,
   airport_fixed_price: 15000,
   open_time: "08:00:00",

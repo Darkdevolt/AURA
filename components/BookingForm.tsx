@@ -10,7 +10,7 @@ import LocationPicker, { type PickKind } from "./map/LocationPicker";
 import { isInSenegal } from "@/lib/geo";
 import { reverseGeocode } from "@/lib/nominatim";
 import { formatSenegalPhone, normalizeSenegalPhone } from "@/lib/phone";
-import { formatFcfa } from "@/lib/pricing";
+import { formatFcfa, isPeak, TOLL_NOTE_KM } from "@/lib/pricing";
 import { bookableDates } from "@/lib/slots";
 import { dakarDate, dakarTime, formatDateLong, formatDateShort } from "@/lib/time";
 import { disposalMinutes, isDisposal, serviceEnabled, servicePrice, SERVICE_LABELS } from "@/lib/service";
@@ -220,6 +220,18 @@ export default function BookingForm({ settings }: { settings: PublicSettings }) 
     };
   }, [pickup?.lat, pickup?.lng, dropoff?.lat, dropoff?.lng, disposal]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // ---------------------------------------------------------------- Prix
+  // Même calcul que le serveur à l'enregistrement : le prix affiché suit l'heure choisie
+  const priceAt = (startAt?: number) =>
+    estimate && pickup && dropoff && !disposal ? servicePrice("course", settings, estimate.distanceKm, pickup, dropoff, startAt) : null;
+  const coursePrice = priceAt(slot ? Date.parse(slot) : undefined);
+  const peakOn = !!settings.peak_percent && settings.peak_windows.length > 0;
+  const showPeak = peakOn && !disposal && !coursePrice?.airport;
+  const peakHours = settings.peak_windows.map((w) => `${w.start.replace(":", "h")}–${w.end.replace(":", "h")}`).join(" et ");
+  const PEAK_DAY_NAMES = ["dim", "lun", "mar", "mer", "jeu", "ven", "sam"];
+  const peakDays = settings.peak_days.join() === "1,2,3,4,5" ? "du lundi au vendredi" : settings.peak_days.map((d) => PEAK_DAY_NAMES[d]).join(", ");
+  const tollNote = !disposal && !!estimate && !coursePrice?.airport && estimate.distanceKm >= TOLL_NOTE_KM;
+
   // ---------------------------------------------------------------- Créneaux
   const duration = disposal ? disposalMinutes(service, settings) : (estimate?.durationMin ?? DEFAULT_DURATION);
   const loadSlots = useCallback(async () => {
@@ -400,7 +412,10 @@ export default function BookingForm({ settings }: { settings: PublicSettings }) 
             <dt className="text-neutral-600">{confirmation.service && confirmation.service !== "course" ? "Forfait" : "Prix estimé"}</dt>
             <dd className="font-semibold">{formatFcfa(confirmation.estimated_price)}</dd>
           </dl>
-          <p className="mt-3 text-sm text-neutral-600">Prix indicatif, payé à la fin de la course (espèces, Wave ou Orange Money).</p>
+          <p className="mt-3 text-sm text-neutral-600">
+            Prix indicatif, payé à la fin de la course (espèces, Wave ou Orange Money).
+            {confirmation.service === "course" && tollNote ? " Péage de l'autoroute non compris." : ""}
+          </p>
         </div>
         <p className="text-center text-[15px]">
           Conservez votre numéro <strong>{confirmation.reference}</strong> : il permet de{" "}
@@ -526,12 +541,19 @@ export default function BookingForm({ settings }: { settings: PublicSettings }) 
                 <div className="grid grid-cols-3 divide-x divide-white/10 text-center">
                   <div><p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-neutral-400">Distance</p><p className="text-lg font-bold">{estimate.distanceKm.toLocaleString("fr-FR")} km</p></div>
                   <div><p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-neutral-400">Durée</p><p className="text-lg font-bold">~{estimate.durationMin} min</p></div>
-                  <div><p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-neutral-400">Prix estimé</p><p className="text-lg font-bold gold-text">{formatFcfa(estimate.price)}</p></div>
+                  <div><p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-neutral-400">Prix estimé</p><p className="text-lg font-bold gold-text">{formatFcfa(coursePrice?.price ?? estimate.price)}</p></div>
                 </div>
                 <p className="mt-4 text-center text-xs text-neutral-400">
                   {estimate.airport ? "Tarif fixe Aéroport AIBD. " : ""}Prix indicatif, payé à la fin de la course.
+                  {tollNote ? " Péage de l'autoroute non compris." : ""}
                   {estimate.source === "fallback" ? " (Estimation approximative.)" : ""}
                 </p>
+                {showPeak && (
+                  <p className="mt-1 text-center text-xs text-neutral-400">
+                    {coursePrice?.peak ? "Tarif heure de pointe" : slot ? "Tarif heure normale" : "Tarif heure normale, selon l'heure choisie"}
+                    {` · pointe +${settings.peak_percent} % : ${peakHours}, ${peakDays}.`}
+                  </p>
+                )}
               </>
             )}
           </div>
@@ -625,7 +647,12 @@ export default function BookingForm({ settings }: { settings: PublicSettings }) 
                             onClick={() => setSlot(s.start)}
                             className={`chip tabular-nums ${slot === s.start ? "chip-on" : "chip-off"}`}
                           >
-                            {s.time.replace(":", "h")}
+                            <span className="flex flex-col items-center leading-tight">
+                              {s.time.replace(":", "h")}
+                              {showPeak && isPeak(Date.parse(s.start), settings) && (
+                                <span className={`text-[10px] font-semibold ${slot === s.start ? "text-gold-light" : "text-gold-dark"}`}>pointe</span>
+                              )}
+                            </span>
                           </button>
                         ))}
                       </div>
@@ -706,7 +733,7 @@ export default function BookingForm({ settings }: { settings: PublicSettings }) 
             <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-neutral-400">{disposal ? "Forfait" : estimate ? "Prix estimé" : "Prix"}</p>
             <p className="truncate text-lg font-semibold tabular-nums">
               {disposal && forfait !== null ? <span className="gold-text">{formatFcfa(forfait)}</span>
-                : estimate ? <span className="gold-text">{formatFcfa(estimate.price)}</span> : <span className="text-sm font-normal text-neutral-400">Indiquez votre trajet</span>}
+                : estimate ? <span className="gold-text">{formatFcfa(coursePrice?.price ?? estimate.price)}</span> : <span className="text-sm font-normal text-neutral-400">Indiquez votre trajet</span>}
             </p>
           </div>
           <button type="submit" className="btn-gold shrink-0 px-5" disabled={submitting}>
