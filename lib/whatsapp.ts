@@ -25,6 +25,8 @@ export interface BookingSummary {
   tracking_url?: string;
   receipt_url?: string;
   service?: ServiceKind;
+  /** Péage de l'autoroute à payer en plus du prix estimé */
+  toll_extra?: boolean;
 }
 
 export function bookingWhatsAppMessage(b: BookingSummary): string {
@@ -41,7 +43,7 @@ export function bookingWhatsAppMessage(b: BookingSummary): string {
     `Date : ${formatDateLong(start)}`,
     `Heure : ${dakarTime(start).replace(":", "h")}`,
     `Passagers : ${b.passengers}`,
-    `${b.service && b.service !== "course" ? "Forfait" : "Prix estimé"} : ${formatFcfa(b.estimated_price)}`,
+    `${b.service && b.service !== "course" ? "Forfait" : "Prix estimé"} : ${formatFcfa(b.estimated_price)}${b.toll_extra ? " (péage en plus)" : ""}`,
     b.comment ? `Commentaire : ${b.comment}` : null,
     `Point de départ : ${googleMapsLink({ lat: b.pickup_lat, lng: b.pickup_lng })}`,
     b.tracking_url ? `Suivi du chauffeur : ${b.tracking_url}` : null,

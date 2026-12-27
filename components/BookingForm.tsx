@@ -375,7 +375,7 @@ export default function BookingForm({ settings }: { settings: PublicSettings }) 
             </p>
             <a
               className="btn-whatsapp mt-4 w-full "
-              href={waLink(confirmation.whatsapp_number, bookingWhatsAppMessage(confirmation))}
+              href={waLink(confirmation.whatsapp_number, bookingWhatsAppMessage({ ...confirmation, toll_extra: tollNote }))}
               target="_blank"
               rel="noopener noreferrer"
             >
@@ -414,7 +414,7 @@ export default function BookingForm({ settings }: { settings: PublicSettings }) 
           </dl>
           <p className="mt-3 text-sm text-neutral-600">
             Prix indicatif, payé à la fin de la course (espèces, Wave ou Orange Money).
-            {confirmation.service === "course" && tollNote ? " Péage de l'autoroute non compris." : ""}
+            {confirmation.service === "course" && tollNote ? " Péage de l'autoroute en plus." : ""}
           </p>
         </div>
         <p className="text-center text-[15px]">
@@ -545,9 +545,11 @@ export default function BookingForm({ settings }: { settings: PublicSettings }) 
                 </div>
                 <p className="mt-4 text-center text-xs text-neutral-400">
                   {estimate.airport ? "Tarif fixe Aéroport AIBD. " : ""}Prix indicatif, payé à la fin de la course.
-                  {tollNote ? " Péage de l'autoroute non compris." : ""}
                   {estimate.source === "fallback" ? " (Estimation approximative.)" : ""}
                 </p>
+                {tollNote && (
+                  <p className="mt-2 text-center text-sm font-semibold text-white">Péage de l&apos;autoroute en plus, à la charge du client.</p>
+                )}
                 {showPeak && (
                   <p className="mt-1 text-center text-xs text-neutral-400">
                     {coursePrice?.peak ? "Tarif heure de pointe" : slot ? "Tarif heure normale" : "Tarif heure normale, selon l'heure choisie"}
@@ -730,7 +732,7 @@ export default function BookingForm({ settings }: { settings: PublicSettings }) 
         <div aria-hidden className="gold-rule" />
         <div className="flex items-center gap-3 px-5 py-3">
           <div className="min-w-0 flex-1">
-            <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-neutral-400">{disposal ? "Forfait" : estimate ? "Prix estimé" : "Prix"}</p>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-neutral-400">{disposal ? "Forfait" : estimate ? (tollNote ? "Prix estimé · péage en plus" : "Prix estimé") : "Prix"}</p>
             <p className="truncate text-lg font-semibold tabular-nums">
               {disposal && forfait !== null ? <span className="gold-text">{formatFcfa(forfait)}</span>
                 : estimate ? <span className="gold-text">{formatFcfa(coursePrice?.price ?? estimate.price)}</span> : <span className="text-sm font-normal text-neutral-400">Indiquez votre trajet</span>}
