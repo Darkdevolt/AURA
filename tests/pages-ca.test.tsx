@@ -42,7 +42,7 @@ const tables = {
   luxus_settings: [{ open_time: "08:00:00", close_time: "20:00:00", driver_bonus_threshold: 30000, driver_bonus_rate: "25" }],
 };
 const NOV = 21000 + 33500;
-const DEC = 26000 + 3700 + 39400 + 15300 + 5200 + 9000;
+const DEC = 1 + 26000 + 3700 + 39400 + 15300 + 5200 + 9000;
 
 const spaces = (s: string) => s.replace(/&nbsp;|[\u00a0\u202f]/g, " ");
 const money = (n: number) => spaces(n.toLocaleString("fr-FR"));
