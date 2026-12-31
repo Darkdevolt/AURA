@@ -1,9 +1,11 @@
 import Link from "next/link";
-import { lastMonths, monthRange, monthly, monthsToPayback, paybackPercent, summarize, type FinData } from "@/lib/finance";
+import ResultTable from "@/components/admin/ResultTable";
+import { loadFinData } from "@/lib/fin-data";
+import { CHARGE_LABELS, lastMonths, monthRange, monthly, monthsToPayback, paybackPercent, summarize, type ChargeKey } from "@/lib/finance";
+import { workingDays, workingDaysInMonth } from "@/lib/fleet";
 import { formatFcfa } from "@/lib/pricing";
 import { requireAdmin } from "@/lib/supabase/server";
 import { dakarDate } from "@/lib/time";
-import { EXPENSE_CATEGORIES, type ExpenseCategory, type Vehicle } from "@/lib/types";
 
 const MONTHS_FR = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
 const monthLabel = (m: string) => `${MONTHS_FR[Number(m.slice(5)) - 1]} ${m.slice(0, 4)}`;
@@ -27,17 +29,9 @@ export default async function FinancesPage({ searchParams }: { searchParams: Pro
   const month = sp.mois && /^\d{4}-\d{2}$/.test(sp.mois) ? sp.mois : current;
   const vehicleFilter = sp.vehicule || null;
 
-  const [vRes, bRes, eRes, iRes] = await Promise.all([
-    supabase.from("luxus_vehicles").select("*").order("created_at"),
-    supabase.from("luxus_bookings").select("start_at, status, final_price, estimated_price, vehicle_id, distance_km").in("status", ["completed", "no_show"]),
-    supabase.from("luxus_expenses").select("spent_on, amount, category, vehicle_id"),
-    supabase.from("luxus_incomes").select("earned_on, amount, trips, vehicle_id"),
-  ]);
-  const vehicles = (vRes.data ?? []) as Vehicle[];
-  const data: FinData = { bookings: bRes.data ?? [], expenses: eRes.data ?? [], incomes: iRes.data ?? [] };
   // Avec un seul véhicule, tout ce qui n'est pas attribué lui revient
-  const activeVehicles = vehicles.filter((v) => v.active);
-  const defaultVehicle = activeVehicles.length === 1 ? activeVehicles[0].id : null;
+  const data = await loadFinData(supabase);
+  const { vehicles, defaultVehicle, today } = data;
 
   const [from, to] = monthRange(month);
   const s = summarize(data, from, to, vehicleFilter, defaultVehicle);
@@ -49,12 +43,12 @@ export default async function FinancesPage({ searchParams }: { searchParams: Pro
   const maxBar = Math.max(1, ...series.flatMap((m) => [m.revenue, m.expenses]));
   const delta = sp2.profit !== 0 ? Math.round(((s.profit - sp2.profit) / Math.abs(sp2.profit)) * 100) : null;
 
-  const cats = (Object.entries(s.byCategory) as [ExpenseCategory, number][]).sort((a, b) => b[1] - a[1]);
+  const cats = (Object.entries(s.byCategory) as [ChargeKey, number][]).sort((a, b) => b[1] - a[1]);
 
   const perVehicle = vehicles.map((v) => {
     const m = summarize(data, from, to, v.id, defaultVehicle);
     const all = summarize(data, "2000-01-01", "2999-12-31", v.id, defaultVehicle);
-    const since = v.purchase_date ?? v.created_at.slice(0, 10);
+    const since = v.purchase_date ?? v.in_service_on ?? v.created_at.slice(0, 10);
     const monthsActive = Math.max(1, lastMonthsBetween(since.slice(0, 7), current));
     return {
       v,
@@ -65,6 +59,7 @@ export default async function FinancesPage({ searchParams }: { searchParams: Pro
     };
   });
 
+  const prorata = month === current ? `prorata ${workingDays(from, today)}/${workingDaysInMonth(month)} j` : undefined;
   const nav = (m: string) => `/admin/finances?mois=${m}${vehicleFilter ? `&vehicule=${vehicleFilter}` : ""}`;
 
   return (
@@ -96,15 +91,17 @@ export default async function FinancesPage({ searchParams }: { searchParams: Pro
       <section aria-label="Indicateurs du mois">
         <h2 className="mb-3 text-[13px] font-bold uppercase tracking-[0.07em]">{monthLabel(month)}</h2>
         <div className="cells grid-cols-2 sm:grid-cols-4">
-          <Kpi label="Chiffre d'affaires" value={formatFcfa(s.revenue)} sub={`Site ${formatFcfa(s.revenueSite)} · Autres ${formatFcfa(s.revenueOther)}`} tone="gold" />
-          <Kpi label="Dépenses" value={formatFcfa(s.expenses)} />
+          <Kpi label="Chiffre d'affaires" value={formatFcfa(s.revenue)} tone="gold"
+            sub={[["Yango", s.revenueYango], ["Autres applis", s.revenueApps], ["Site", s.revenueSite], ["Saisis", s.revenueOther - s.revenueYango - s.revenueApps]]
+              .filter(([k, v]) => k === "Yango" || v !== 0).map(([k, v]) => `${k} ${formatFcfa(v as number)}`).join(" · ")} />
+          <Kpi label="Dépenses" value={formatFcfa(s.expenses)} sub="Commissions, recharges, salaire, prêt…" />
           <Kpi label="Bénéfice" value={formatFcfa(s.profit)} tone={s.profit < 0 ? "red" : "green"}
             sub={delta === null ? undefined : `${delta >= 0 ? "+" : ""}${delta} % vs ${monthLabel(prevMonth)}`} />
-          <Kpi label="Marge" value={pct(s.margin)} />
+          <Kpi label="Marge" value={pct(s.margin)} sub="Bénéfice sur chiffre d'affaires" />
           <Kpi label="Courses" value={String(s.trips)} />
+          <Kpi label="Bonus Yango" value={formatFcfa(s.bonus)} sub="À part du chiffre d'affaires" />
           <Kpi label="Kilomètres (site)" value={`${s.km.toLocaleString("fr-FR")} km`} />
-          <Kpi label="Recette / km" value={s.revenuePerKm === null ? "—" : formatFcfa(s.revenuePerKm)} />
-          <Kpi label="Coût / km" value={s.costPerKm === null ? "—" : formatFcfa(s.costPerKm)} />
+          <Kpi label="Recette / km (site)" value={s.revenuePerKm === null ? "—" : formatFcfa(s.revenuePerKm)} />
         </div>
         {s.noShows > 0 && (
           <p className="mt-2 border-l-2 border-rose-600 bg-rose-50 px-3 py-2 text-sm text-rose-900">
@@ -115,6 +112,11 @@ export default async function FinancesPage({ searchParams }: { searchParams: Pro
           Depuis le 1er janvier : CA {formatFcfa(ytd.revenue)} · dépenses {formatFcfa(ytd.expenses)} · bénéfice{" "}
           <strong className={ytd.profit < 0 ? "text-rose-700" : "text-emerald-700"}>{formatFcfa(ytd.profit)}</strong>
         </p>
+      </section>
+
+      <section aria-labelledby="calc">
+        <h2 id="calc" className="mb-3 text-[13px] font-bold uppercase tracking-[0.07em]">Du chiffre d&apos;affaires au bénéfice</h2>
+        <ResultTable s={s} prorata={prorata} />
       </section>
 
       <section aria-labelledby="evo">
@@ -163,7 +165,7 @@ export default async function FinancesPage({ searchParams }: { searchParams: Pro
         <ul className="space-y-2">
           {cats.map(([c, v]) => (
             <li key={c}>
-              <div className="flex justify-between text-sm"><span>{EXPENSE_CATEGORIES[c]}</span><span className="tabular-nums font-semibold">{formatFcfa(v)}</span></div>
+              <div className="flex justify-between text-sm"><span>{CHARGE_LABELS[c]}</span><span className="tabular-nums font-semibold">{formatFcfa(v)}</span></div>
               <div className="mt-1 h-1.5 bg-neutral-100"><div className="h-full bg-ink" style={{ width: `${(v / s.expenses) * 100}%` }} /></div>
             </li>
           ))}
@@ -200,9 +202,10 @@ export default async function FinancesPage({ searchParams }: { searchParams: Pro
       </section>
 
       <p className="text-xs text-neutral-500">
-        Chiffre d&apos;affaires = courses du site terminées (prix payé, sinon prix estimé) + revenus saisis (Yango, courses
-        directes…). Dépenses = toutes les dépenses saisies ou scannées. Sans véhicule précisé, une recette ou une dépense est
-        attribuée au véhicule unique s&apos;il n&apos;y en a qu&apos;un.
+        Chiffre d&apos;affaires = espèces Yango et autres applis (page Journées) + courses du site terminées (prix payé, sinon prix
+        estimé) + revenus saisis. Le bonus Yango est à part, mais compte dans le bénéfice. Dépenses = commissions Yango, dépenses saisies
+        ou scannées, et charges fixes de Réglages (salaire, prêt, parking), au prorata des jours ouvrés pour le mois en cours. Accueil,
+        Journées, Pilotage et Rapport utilisent le même calcul.
       </p>
     </div>
   );

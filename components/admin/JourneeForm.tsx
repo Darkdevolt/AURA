@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { deleteRow } from "@/app/admin/grid-actions";
 import { saveJournee, type ExpenseLine, type RechargeLine } from "@/app/admin/journee-actions";
-import { dayGap } from "@/lib/fleet";
+import { driverCash } from "@/lib/fleet";
 import type { CashMove, DayRecord, Expense } from "@/lib/types";
 
 const nf = (n: number) => Math.round(n).toLocaleString("fr-FR").replace(/ | /g, " ");
@@ -59,7 +59,7 @@ export default function JourneeForm({ date, vehicleId, vehicles, existing, exist
   const [comm, setComm] = useState(s(existing?.commissions));
   const [bonus, setBonus] = useState(s(existing?.bonus));
   const [autres, setAutres] = useState(s(existing?.other_income));
-  const [netEdited, setNetEdited] = useState(existing ? String(existing.net_yango) : "");
+  const [netEdited, setNetEdited] = useState(existing && existing.net_yango !== existing.cash_collected - existing.commissions ? String(existing.net_yango) : "");
   const [topup, setTopup] = useState(s(existing?.yango_topup));
   const [yBal, setYBal] = useState(s(existing?.yango_balance));
   const [vBal, setVBal] = useState("");
@@ -77,19 +77,20 @@ export default function JourneeForm({ date, vehicleId, vehicles, existing, exist
   const net = netEdited === "" ? netAuto : num(netEdited);
 
   // Écart du jour : lignes déjà enregistrées + nouvelles lignes du formulaire
-  const exR = existingExpenses.filter((e) => e.category === "recharge").reduce((t, e) => t + e.amount, 0);
-  const exO = existingExpenses.filter((e) => e.category !== "recharge" && e.category !== "credit" && e.category !== "salaire").reduce((t, e) => t + e.amount, 0);
-  // Versements du chauffeur : sur le coffre Wave ou remis en espèces au gérant
-  const mvIn = existingMoves.filter((m) => m.account !== "yango" && m.direction === "entree" && m.kind === "versement_chauffeur").reduce((t, m) => t + m.amount, 0);
-  const mvOut = existingMoves.filter((m) => m.account === "coffre" && m.direction === "sortie" && (m.kind === "envoi_chauffeur" || m.kind === "retrait")).reduce((t, m) => t + m.amount, 0);
-  const gap = dayGap({
-    cashCollected: num(cash) + num(autres),
-    recharges: exR + recharges.reduce((t, r) => t + num(r.amount), 0),
-    yangoTopup: num(topup),
-    otherExpenses: exO + others.reduce((t, o) => t + num(o.amount), 0),
-    vaultOut: mvOut + vaultOut.reduce((t, v) => t + num(v), 0),
-    vaultIn: mvIn + vaultIn.reduce((t, v) => t + num(v), 0),
-  });
+  const line = (amount: string, account: string, direction: string, kind: string) => ({ amount: num(amount), account, direction, kind });
+  const gap = driverCash({
+    day: { trips: num(trips), cash_collected: num(cash), other_income: num(autres), yango_topup: num(topup) },
+    expenses: [
+      ...existingExpenses,
+      ...recharges.map((r) => ({ category: "recharge", amount: num(r.amount ?? "") })),
+      ...others.map((o) => ({ category: o.category, amount: num(o.amount) })),
+    ],
+    moves: [
+      ...existingMoves,
+      ...vaultIn.map((v) => line(v, "coffre", "entree", "versement_chauffeur")),
+      ...vaultOut.map((v) => line(v, "coffre", "sortie", "envoi_chauffeur")),
+    ],
+  }).gap ?? 0;
 
   const changeDate = (d: string, v = vehicleId) => router.push(`/admin/journees/saisie?date=${d}&vehicule=${v}`);
 
@@ -212,7 +213,7 @@ export default function JourneeForm({ date, vehicleId, vehicles, existing, exist
         </div>
         {existingMoves.filter((m) => m.account !== "yango").map((m) => (
           <div key={m.id} className="mt-2 flex items-center justify-between border border-line px-3 py-2 text-[13px]">
-            <span>{m.direction === "entree" ? (m.account === "especes" ? "Remis en espèces" : "Versé au coffre") : "Sortie du coffre"} : {nf(m.amount)} F{m.note ? ` · ${m.note}` : ""}</span>
+            <span>{m.direction === "entree" ? (m.account === "especes" ? "Remis en espèces" : m.account === "reserve" ? "Entrée dans la réserve" : "Entrée au coffre") : m.account === "reserve" ? "Sortie de la réserve" : "Sortie du coffre"} : {nf(m.amount)} F{m.note ? ` · ${m.note}` : ""}</span>
             <button type="button" className="text-lg text-neutral-400 hover:text-rose-700" aria-label="Supprimer" onClick={() => removeExisting("luxus_cash_moves", m.id, `${nf(m.amount)} F`)}>×</button>
           </div>
         ))}

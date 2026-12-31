@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dayGap, docStatus, monthsToCap, reserveSchedule, workingDays, workingDaysInMonth } from "@/lib/fleet";
+import { dayGap, docStatus, driverCash, monthsToCap, reserveSchedule, workingDays, workingDaysInMonth } from "@/lib/fleet";
 
 describe("jours ouvrés (lundi → samedi)", () => {
   it("compte 25 jours en novembre 2026 et 27 en décembre 2026", () => {
@@ -17,6 +17,29 @@ describe("écart de caisse du jour", () => {
   });
   it("retrouve l'écart du 20/11 (720 F gardés par le chauffeur)", () => {
     expect(dayGap({ cashCollected: 32300, recharges: 9700, yangoTopup: 0, otherExpenses: 2000, vaultOut: 1000, vaultIn: 20880 })).toBe(720);
+  });
+});
+
+describe("caisse du jour à partir des lignes saisies", () => {
+  const day = { trips: 10, cash_collected: 30000, other_income: 0, yango_topup: 5000 };
+  const mv = (account: string, direction: string, kind: string, amount: number) => ({ account, direction, kind, amount });
+  it("le solde Yango rechargé depuis le coffre n'est pas à la charge du chauffeur", () => {
+    const c = driverCash({ day, expenses: [{ category: "recharge", amount: 8000 }], moves: [mv("coffre", "sortie", "transfert", 5000), mv("coffre", "entree", "versement_chauffeur", 22000)] });
+    expect(c.gap).toBe(0);
+  });
+  it("un virement vers la réserve n'est pas une recharge du solde Yango", () => {
+    const c = driverCash({ day, expenses: [], moves: [mv("coffre", "sortie", "transfert", 20000), mv("reserve", "entree", "transfert", 20000), mv("coffre", "entree", "versement_chauffeur", 25000)] });
+    expect(c.vaultOut).toBe(0);
+    expect(c.gap).toBe(0);
+  });
+  it("un retrait personnel n'est pas de l'argent remis au chauffeur", () => {
+    const c = driverCash({ day: { ...day, yango_topup: 0 }, expenses: [{ category: "lavage", amount: 1000 }], moves: [mv("coffre", "sortie", "retrait", 16000), mv("coffre", "entree", "versement_chauffeur", 30000)] });
+    expect(c.vaultOut).toBe(1000);
+    expect(c.gap).toBe(0);
+  });
+  it("pas d'écart les jours sans course", () => {
+    const c = driverCash({ day: { trips: 0, cash_collected: 0, yango_topup: 0 }, expenses: [{ category: "entretien", amount: 25000 }], moves: [mv("coffre", "sortie", "retrait", 25000)] });
+    expect(c.gap).toBeNull();
   });
 });
 

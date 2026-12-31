@@ -2,6 +2,8 @@ import Link from "next/link";
 import BookingCard from "@/components/admin/BookingCard";
 import DayNav from "@/components/admin/DayNav";
 import { SITE_URL } from "@/lib/env";
+import { loadFinData } from "@/lib/fin-data";
+import { dayRevenue, isWorked, summarize } from "@/lib/finance";
 import { waveEnabled } from "@/lib/wave";
 import { formatFcfa } from "@/lib/pricing";
 import { requireAdmin } from "@/lib/supabase/server";
@@ -40,16 +42,10 @@ export default async function AdminDashboard({ searchParams }: { searchParams: P
   const wd = weekdayOf(today);
   const weekStart = addDays(today, wd === 0 ? -6 : 1 - wd);
   const monthStart = `${today.slice(0, 8)}01`;
-  const statsFrom = weekStart < monthStart ? weekStart : monthStart;
 
-  const [dayRes, statsRes, pendingRes, settingsRes, blocksRes, vehRes, drvRes, nsRes] = await Promise.all([
+  const [dayRes, fin, pendingRes, settingsRes, blocksRes, vehRes, drvRes, nsRes] = await Promise.all([
     supabase.from("luxus_bookings").select("*").gte("start_at", dayStart).lt("start_at", dayEnd).order("start_at"),
-    supabase
-      .from("luxus_bookings")
-      .select("start_at, final_price, estimated_price")
-      .eq("status", "completed")
-      .gte("start_at", new Date(dakarToUtc(statsFrom, "00:00")).toISOString())
-      .lt("start_at", new Date(dakarToUtc(addDays(today, 1), "00:00")).toISOString()),
+    loadFinData(supabase),
     supabase.from("luxus_bookings").select("*").eq("status", "pending").gte("start_at", new Date().toISOString()).order("start_at").limit(30),
     supabase.from("luxus_settings").select("open_time, close_time").single(),
     supabase.from("luxus_blocked_slots").select("*").lt("start_at", dayEnd).gt("end_at", dayStart),
@@ -66,10 +62,12 @@ export default async function AdminDashboard({ searchParams }: { searchParams: P
   const noShowsByPhone = new Map<string, number>();
   for (const r of nsRes.data ?? []) noShowsByPhone.set(r.customer_phone, (noShowsByPhone.get(r.customer_phone) ?? 0) + 1);
   const pendingOther = ((pendingRes.data ?? []) as Booking[]).filter((b) => dakarDate(Date.parse(b.start_at)) !== date);
+  // Même calcul que Finances, Pilotage et Rapport : Yango + autres applis + site
   const stats = (from: string) => {
-    const rows = (statsRes.data ?? []).filter((r) => dakarDate(Date.parse(r.start_at)) >= from);
-    return { count: rows.length, revenue: rows.reduce((s, r) => s + (r.final_price ?? r.estimated_price ?? 0), 0) };
+    const x = summarize(fin, from, today, null, fin.defaultVehicle);
+    return { count: x.trips, revenue: x.revenue };
   };
+  const lastDay = fin.days.filter(isWorked).at(-1);
   const sToday = stats(today), sWeek = stats(weekStart), sMonth = stats(monthStart);
 
   const open = timeToMinutes(settingsRes.data?.open_time ?? "08:00");
@@ -97,7 +95,10 @@ export default async function AdminDashboard({ searchParams }: { searchParams: P
         <Stat label="Semaine" {...sWeek} />
         <Stat label="Mois" {...sMonth} />
       </section>
-      <p className="-mt-3 text-xs text-neutral-600">Courses terminées. Chiffre d&apos;affaires = prix payé (ou estimé s&apos;il n&apos;a pas été saisi).</p>
+      <p className="-mt-3 text-xs text-neutral-600">
+        Chiffre d&apos;affaires = Yango (espèces) + autres applis + courses du site terminées, bonus à part.
+        {lastDay && <> Dernière journée Yango saisie : <Link href={`/admin/journees?mois=${lastDay.day.slice(0, 7)}`} className="underline underline-offset-2">{lastDay.day.slice(8)}/{lastDay.day.slice(5, 7)}</Link> ({formatFcfa(dayRevenue(lastDay))}).</>}
+      </p>
 
       <section className="card space-y-3">
         <DayNav date={date} prev={addDays(date, -1)} next={addDays(date, 1)} />
@@ -139,7 +140,7 @@ export default async function AdminDashboard({ searchParams }: { searchParams: P
       )}
 
       <section className="card space-y-3">
-        <h2 className="text-lg font-bold">Export CSV</h2>
+        <h2 className="text-lg font-bold">Export CSV des réservations</h2>
         <form action="/api/admin/export" method="get" className="grid grid-cols-2 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
           <div><label className="label text-sm" htmlFor="from">Du</label><input id="from" type="date" name="from" defaultValue={csvFrom} className="input" /></div>
           <div><label className="label text-sm" htmlFor="to">Au</label><input id="to" type="date" name="to" defaultValue={csvTo} className="input" /></div>

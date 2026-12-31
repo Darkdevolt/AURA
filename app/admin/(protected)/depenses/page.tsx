@@ -2,12 +2,13 @@ import Link from "next/link";
 import ConfirmButton from "@/components/admin/ConfirmButton";
 import EntryForm from "@/components/admin/EntryForm";
 import { deleteEntry } from "../../actions";
-import { monthRange, lastMonths } from "@/lib/finance";
+import { loadFinData } from "@/lib/fin-data";
+import { lastMonths, monthRange, summarize } from "@/lib/finance";
 import { formatFcfa } from "@/lib/pricing";
 import { scanEnabled } from "@/lib/scan";
 import { requireAdmin } from "@/lib/supabase/server";
 import { dakarDate, formatDateLong } from "@/lib/time";
-import { EXPENSE_CATEGORIES, INCOME_SOURCES, MONEY_LABELS, type Expense, type Income, type Vehicle } from "@/lib/types";
+import { EXPENSE_CATEGORIES, INCOME_SOURCES, MONEY_LABELS } from "@/lib/types";
 
 const MONTHS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
 const monthLabel = (m: string) => `${MONTHS[Number(m.slice(5)) - 1]} ${m.slice(0, 4)}`;
@@ -19,21 +20,19 @@ export default async function EntriesPage({ searchParams }: { searchParams: Prom
   const month = sp.mois && /^\d{4}-\d{2}$/.test(sp.mois) ? sp.mois : today.slice(0, 7);
   const [from, to] = monthRange(month);
 
-  const [vRes, eRes, iRes] = await Promise.all([
-    supabase.from("luxus_vehicles").select("*").order("created_at"),
-    supabase.from("luxus_expenses").select("*").gte("spent_on", from).lte("spent_on", to).order("spent_on", { ascending: false }),
-    supabase.from("luxus_incomes").select("*").gte("earned_on", from).lte("earned_on", to).order("earned_on", { ascending: false }),
-  ]);
-  const vehicles = (vRes.data ?? []) as Vehicle[];
+  const data = await loadFinData(supabase);
+  const { vehicles } = data;
+  const inMonth = (d: string) => d >= from && d <= to;
+  const ca = summarize(data, from, to, null, data.defaultVehicle).revenue;
   const vName = (id: string | null) => vehicles.find((x) => x.id === id)?.name ?? "Général";
   type Row = { kind: "depense" | "revenu"; id: string; date: string; label: string; detail: string; amount: number; receipt: string | null };
   const rows: Row[] = [
-    ...((eRes.data ?? []) as Expense[]).map((e) => ({
+    ...data.expenses.filter((e) => inMonth(e.spent_on)).map((e) => ({
       kind: "depense" as const, id: e.id, date: e.spent_on, amount: e.amount, receipt: e.receipt_path,
-      label: EXPENSE_CATEGORIES[e.category],
+      label: EXPENSE_CATEGORIES[e.category] ?? e.category,
       detail: [e.supplier, vName(e.vehicle_id), e.payment_method && MONEY_LABELS[e.payment_method], e.note, e.source === "scan" ? "scanné" : null].filter(Boolean).join(" · "),
     })),
-    ...((iRes.data ?? []) as Income[]).map((i) => ({
+    ...data.incomes.filter((i) => inMonth(i.earned_on)).map((i) => ({
       kind: "revenu" as const, id: i.id, date: i.earned_on, amount: i.amount, receipt: i.receipt_path,
       label: INCOME_SOURCES[i.source],
       detail: [`${i.trips} course${i.trips > 1 ? "s" : ""}`, vName(i.vehicle_id), i.payment_method && MONEY_LABELS[i.payment_method], i.note].filter(Boolean).join(" · "),
@@ -55,8 +54,9 @@ export default async function EntriesPage({ searchParams }: { searchParams: Prom
         <p className="eyebrow">Saisie</p>
         <h1 className="font-brand mt-1 text-2xl">Dépenses &amp; revenus</h1>
         <p className="mt-2 text-sm text-neutral-600">
-          Les courses réservées sur le site sont comptées automatiquement. Ajoutez ici tout le reste : recharges, entretien,
-          salaire, assurance… et vos revenus hors site (Yango, clients directs).
+          Ajoutez ici les recharges, l&apos;entretien, l&apos;assurance… et vos courses avec des clients directs. Pas besoin de ressaisir : les courses
+          Yango et autres applis (page <Link href="/admin/journees" className="underline underline-offset-4">Journées</Link>), les réservations du site,
+          ni le salaire et le prêt (charges fixes de <Link href="/admin/reglages" className="underline underline-offset-4">Réglages</Link>).
         </p>
       </div>
 
@@ -71,7 +71,7 @@ export default async function EntriesPage({ searchParams }: { searchParams: Prom
           </div>
         </div>
         <p className="mt-1 text-sm text-neutral-600">
-          Revenus saisis <strong>{formatFcfa(totalIn)}</strong> · Dépenses <strong>{formatFcfa(totalOut)}</strong> ·{" "}
+          Chiffre d&apos;affaires du mois <strong>{formatFcfa(ca)}</strong> · Revenus saisis ici <strong>{formatFcfa(totalIn)}</strong> · Dépenses saisies <strong>{formatFcfa(totalOut)}</strong> ·{" "}
           <Link href={`/admin/finances?mois=${month}`} className="underline underline-offset-4">voir le bilan</Link>
         </p>
         {rows.length === 0 && <p className="mt-4 text-sm text-neutral-500">Rien de saisi ce mois-ci.</p>}

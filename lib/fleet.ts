@@ -58,6 +58,51 @@ export function dayGap(c: DayCash): number {
   return c.cashCollected - c.recharges - c.yangoTopup - c.otherExpenses + c.vaultOut - c.vaultIn;
 }
 
+/** Argent d'une journée entre le chauffeur, le coffre et les dépenses */
+export interface DriverCash {
+  recharges: number;
+  /** autres dépenses du jour (police, lavage…), hors péage, salaire et prêt */
+  others: number;
+  topup: number;
+  /** payé par le coffre : envois au chauffeur, solde Yango et dépenses du jour réglés depuis le coffre */
+  vaultOut: number;
+  /** versé par le chauffeur, sur le coffre ou en espèces */
+  vaultIn: number;
+  /** écart de caisse ; null quand le chauffeur n'a ni roulé ni échangé d'argent ce jour-là */
+  gap: number | null;
+}
+
+/**
+ * Caisse d'une journée, à partir des lignes saisies. Même calcul dans « Journées » et dans la saisie.
+ * - Le solde Yango rechargé depuis le coffre (« Virement entre coffres ») n'a pas été payé par le chauffeur.
+ * - Un retrait du coffre ne compte que dans la limite des dépenses du jour : un retrait personnel
+ *   n'est pas de l'argent remis au chauffeur.
+ */
+export function driverCash(p: {
+  day: { trips: number; cash_collected: number; other_income?: number | null; yango_topup: number } | null;
+  expenses: { category: string; amount: number }[];
+  moves: { account: string; direction: string; kind: string; amount: number }[];
+}): DriverCash {
+  const total = <T extends { amount: number }>(rows: T[], keep: (r: T) => boolean) => rows.filter(keep).reduce((t, r) => t + r.amount, 0);
+  const recharges = total(p.expenses, (e) => e.category === "recharge");
+  const others = total(p.expenses, (e) => !["recharge", "peage", "salaire", "credit"].includes(e.category));
+  const topup = p.day?.yango_topup ?? 0;
+  const vaultIn = total(p.moves, (m) => m.account !== "yango" && m.direction === "entree" && m.kind === "versement_chauffeur");
+  const out = (kinds: string[]) => total(p.moves, (m) => m.account === "coffre" && m.direction === "sortie" && kinds.includes(m.kind));
+  const envois = out(["envoi_chauffeur"]);
+  // Un virement vers la réserve est aussi un « transfert » : il a son entrée dans la réserve, on l'enlève
+  const versReserve = total(p.moves, (m) => m.account === "reserve" && m.direction === "entree" && m.kind === "transfert");
+  const versYango = Math.min(topup, Math.max(0, out(["transfert"]) - versReserve));
+  const depenses = Math.min(others, out(["retrait", "autre"]));
+  const vaultOut = envois + versYango + depenses;
+  const cash = p.day ? p.day.cash_collected + (p.day.other_income ?? 0) : 0;
+  const active = !!p.day && (p.day.trips > 0 || cash > 0 || vaultIn > 0 || envois > 0);
+  return {
+    recharges, others, topup, vaultOut, vaultIn,
+    gap: active ? dayGap({ cashCollected: cash, recharges, yangoTopup: topup, otherExpenses: others, vaultOut, vaultIn }) : null,
+  };
+}
+
 /** Format FCFA sans décimales : 1 234 567 */
 export function fcfa(n: number): string {
   return `${Math.round(n).toLocaleString("fr-FR").replace(/ | /g, " ")} FCFA`;

@@ -1,8 +1,9 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { lastMonths, monthRange, monthsToPayback, paybackPercent, summarize, type FinData, type Summary } from "./finance";
+import { loadFinData } from "./fin-data";
+import { dayRevenue, isWorked, lastMonths, monthRange, monthsToPayback, paybackPercent, summarize, type Summary } from "./finance";
 import { dakarDate } from "./time";
-import type { Booking, Expense, Income, Vehicle } from "./types";
+import type { Booking, DayRecord, Expense, Income, Vehicle } from "./types";
 
 export interface ReportPeriod {
   from: string; // YYYY-MM-DD
@@ -47,8 +48,9 @@ export interface ReportData {
   bookings: Booking[]; // de la période
   expenses: Expense[]; // de la période
   incomes: Income[]; // de la période
+  days: DayRecord[]; // journées Yango de la période
   summary: Summary;
-  monthly: { month: string; revenueSite: number; revenueOther: number; revenue: number; expenses: number; profit: number; margin: number | null; trips: number }[];
+  monthly: { month: string; revenueSite: number; revenueOther: number; revenue: number; bonus: number; expenses: number; profit: number; margin: number | null; trips: number }[];
   perVehicle: { vehicle: Vehicle; period: Summary; allTime: Summary; payback: number | null; monthsLeft: number | null }[];
   activity: {
     requested: number;
@@ -64,41 +66,30 @@ export interface ReportData {
 }
 
 export async function loadReport(supabase: SupabaseClient, period: ReportPeriod, vehicleId: string | null = null): Promise<ReportData> {
-  const [vRes, bRes, eRes, iRes] = await Promise.all([
-    supabase.from("luxus_vehicles").select("*").order("created_at"),
-    supabase.from("luxus_bookings").select("*").order("start_at"),
-    supabase.from("luxus_expenses").select("*").order("spent_on"),
-    supabase.from("luxus_incomes").select("*").order("earned_on"),
-  ]);
-  const vehicles = (vRes.data ?? []) as Vehicle[];
-  const allBookings = (bRes.data ?? []) as Booking[];
-  const allExpenses = (eRes.data ?? []) as Expense[];
-  const allIncomes = (iRes.data ?? []) as Income[];
-  const active = vehicles.filter((v) => v.active);
-  const def = active.length === 1 ? active[0].id : null;
-  const data: FinData = { bookings: allBookings, expenses: allExpenses, incomes: allIncomes };
+  const data = await loadFinData(supabase);
+  const { vehicles, defaultVehicle: def, today } = data;
   const { from, to } = period;
   const inP = (d: string) => d >= from && d <= to;
   const vOk = (id: string | null) => vehicleId === null || (id ?? def) === vehicleId;
 
-  const bookings = allBookings.filter((b) => inP(dakarDate(Date.parse(b.start_at))) && vOk(b.vehicle_id));
-  const expenses = allExpenses.filter((e) => inP(e.spent_on) && vOk(e.vehicle_id));
-  const incomes = allIncomes.filter((i) => inP(i.earned_on) && vOk(i.vehicle_id));
+  const bookings = data.bookings.filter((b) => inP(dakarDate(Date.parse(b.start_at))) && vOk(b.vehicle_id));
+  const expenses = data.expenses.filter((e) => inP(e.spent_on) && vOk(e.vehicle_id));
+  const incomes = data.incomes.filter((i) => inP(i.earned_on) && vOk(i.vehicle_id));
+  const days = data.days.filter((d) => inP(d.day) && vOk(d.vehicle_id) && isWorked(d));
   const summary = summarize(data, from, to, vehicleId, def);
 
   const monthly = monthsBetween(from, to).map((month) => {
     const [a, b] = monthRange(month);
     const s = summarize(data, a < from ? from : a, b > to ? to : b, vehicleId, def);
-    return { month, revenueSite: s.revenueSite, revenueOther: s.revenueOther, revenue: s.revenue, expenses: s.expenses, profit: s.profit, margin: s.margin, trips: s.trips };
+    return { month, revenueSite: s.revenueSite, revenueOther: s.revenueOther, revenue: s.revenue, bonus: s.bonus + s.ajustement, expenses: s.expenses, profit: s.profit, margin: s.margin, trips: s.trips };
   });
 
-  const today = dakarDate(Date.now());
   const perVehicle = vehicles
     .filter((v) => vehicleId === null || v.id === vehicleId)
     .map((v) => {
       const p = summarize(data, from, to, v.id, def);
       const all = summarize(data, "2000-01-01", "2999-12-31", v.id, def);
-      const since = (v.purchase_date ?? v.created_at.slice(0, 10)).slice(0, 7);
+      const since = (v.purchase_date ?? v.in_service_on ?? v.created_at.slice(0, 10)).slice(0, 7);
       const months = Math.max(1, monthsBetween(`${since}-01`, today).length);
       return { vehicle: v, period: p, allTime: all, payback: paybackPercent(v.purchase_price, all.profit), monthsLeft: monthsToPayback(v.purchase_price, all.profit, all.profit / months) };
     });
@@ -113,8 +104,11 @@ export async function loadReport(supabase: SupabaseClient, period: ReportPeriod,
     const k = i.payment_method ?? "non_renseigne";
     payments[k] = (payments[k] ?? 0) + i.amount;
   }
+  // Yango et les autres applis sont encaissés en espèces par le chauffeur
+  const especes = days.reduce((t, d) => t + dayRevenue(d), 0);
+  if (especes) payments.cash = (payments.cash ?? 0) + especes;
   const decided = bookings.filter((b) => ["completed", "cancelled", "no_show"].includes(b.status)).length;
-  const incomeBySource: Record<string, number> = { site: summary.revenueSite };
+  const incomeBySource: Record<string, number> = { site: summary.revenueSite, yango: summary.revenueYango, autres_applis: summary.revenueApps };
   for (const i of incomes) incomeBySource[i.source] = (incomeBySource[i.source] ?? 0) + i.amount;
 
   return {
@@ -124,6 +118,7 @@ export async function loadReport(supabase: SupabaseClient, period: ReportPeriod,
     bookings,
     expenses,
     incomes,
+    days,
     summary,
     monthly,
     perVehicle,

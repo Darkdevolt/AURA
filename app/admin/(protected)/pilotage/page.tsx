@@ -1,13 +1,15 @@
 import Link from "next/link";
+import ResultTable from "@/components/admin/ResultTable";
+import { fetchAll, loadFinData } from "@/lib/fin-data";
+import { fixedForMonth, isWorked, lastMonths, monthRange, summarize } from "@/lib/finance";
 import { fcfa, workingDays, workingDaysInMonth } from "@/lib/fleet";
-import { lastMonths, monthRange } from "@/lib/finance";
 import {
-  analyseJour, duree, hhmm, HORS_CHARGES_VARIABLES, primeChauffeur, PRIME_DEFAUT, projections, prorata, resultat, DEMARRAGE_CIBLE, SEUIL_TROU, repartition, statsZones, ZONE_AUTRE, type JourHeures,
+  analyseJour, duree, hhmm, primeChauffeur, projections, DEMARRAGE_CIBLE, SEUIL_TROU, repartition, statsZones, ZONE_AUTRE, type JourHeures,
 } from "@/lib/pilotage";
 import PrimeForm from "@/components/admin/PrimeForm";
 import { requireAdmin } from "@/lib/supabase/server";
 import { dakarDate } from "@/lib/time";
-import type { Balance, CashMove, DayRecord, Expense, FixedCost } from "@/lib/types";
+import type { Balance, CashMove } from "@/lib/types";
 
 const MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
 const n = (v: number) => Math.round(v).toLocaleString("fr-FR").replace(/ | /g, " ");
@@ -16,7 +18,7 @@ const ddmm = (d: string) => `${d.slice(8)}/${d.slice(5, 7)}`;
 /** Objectifs proposés (à confirmer) */
 const OBJ = { netJour: 25000, coursesJour: 16, rechargeMax: 0.3, coffre: 300000 };
 
-interface Ride { day: string; at_time: string | null; net: number; amount_paid: number; km: number | null }
+interface Ride { day: string; at_time: string | null; net: number; amount_paid: number; pickup: string | null }
 
 function Tile({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone?: "red" | "green" | "gold" }) {
   const c = tone === "red" ? "text-rose-700" : tone === "green" ? "text-emerald-700" : tone === "gold" ? "gold-text" : "";
@@ -53,31 +55,18 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
   const [from, to] = monthRange(month);
   const prev = lastMonths(month, 2)[0];
 
-  const [dRes, rRes, eRes, fRes, mRes, bRes, allD, allE, allR, sRes] = await Promise.all([
-    supabase.from("luxus_days").select("*").gte("day", from).lte("day", to).order("day"),
-    supabase.from("luxus_rides").select("day, at_time, net, amount_paid, km").gte("day", from).lte("day", to),
-    supabase.from("luxus_expenses").select("*").gte("spent_on", from).lte("spent_on", to),
-    supabase.from("luxus_fixed_costs").select("*").eq("active", true),
-    supabase.from("luxus_cash_moves").select("*").in("account", ["coffre", "reserve"]),
-    supabase.from("luxus_balances").select("*").order("at", { ascending: false }).limit(20),
-    supabase.from("luxus_days").select("day, trips, net_yango, bonus, commissions, other_income").order("day"),
-    supabase.from("luxus_expenses").select("spent_on, category, amount, supplier"),
-    supabase.from("luxus_rides").select("day, at_time, net, amount_paid, pickup"),
-    supabase.from("luxus_settings").select("driver_bonus_threshold, driver_bonus_rate").maybeSingle(),
+  const [data, allRides, moves, balancesAsc] = await Promise.all([
+    loadFinData(supabase),
+    fetchAll<Ride>(supabase, "luxus_rides", "day", "day, at_time, net, amount_paid, pickup"),
+    fetchAll<CashMove>(supabase, "luxus_cash_moves", "day"),
+    fetchAll<Balance>(supabase, "luxus_balances", "at"),
   ]);
-  // Règle de prime du chauffeur (Réglages de la prime, plus bas sur cette page)
-  const cfgPrime = sRes.data as { driver_bonus_threshold?: number | string | null; driver_bonus_rate?: number | string | null } | null;
-  const regle = {
-    seuil: Number(cfgPrime?.driver_bonus_threshold ?? PRIME_DEFAUT.seuil),
-    taux: Number(cfgPrime?.driver_bonus_rate ?? PRIME_DEFAUT.taux),
-  };
-  // Les revenus des autres applis (InDrive…) comptent comme du net de courses
-  const days = ((dRes.data ?? []) as DayRecord[]).map((d) => ({ ...d, net_yango: d.net_yango + (d.other_income ?? 0) }));
-  const rides = (rRes.data ?? []) as Ride[];
-  const expenses = (eRes.data ?? []) as Expense[];
-  const fixed = (fRes.data ?? []) as FixedCost[];
-  const moves = (mRes.data ?? []) as CashMove[];
-  const balances = (bRes.data ?? []) as Balance[];
+  const { fixed, prime: regle, defaultVehicle } = data;
+  const balances = [...balancesAsc].reverse(); // du plus récent au plus ancien
+  const rides = allRides.filter((r) => r.day >= from && r.day <= to);
+  const expenses = data.expenses.filter((e) => e.spent_on >= from && e.spent_on <= to);
+  // Chiffre d'affaires, charges et bénéfice : même calcul que Finances et Rapport
+  const s = summarize(data, from, to, null, defaultVehicle);
 
   // --- Période et charges fixes -------------------------------------------------
   const isCurrent = month === today.slice(0, 7);
@@ -85,38 +74,27 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
   const ouvres = workingDaysInMonth(month);
   const ecoules = isPast ? ouvres : isCurrent ? workingDays(from, today) : 0;
   const restants = Math.max(0, ouvres - ecoules);
-  const fixe = (kind: string) => fixed.filter((f) => f.kind === kind && f.in_result && (!f.starts_on || f.starts_on <= to) && (!f.ends_on || f.ends_on >= from))
-    .reduce((s, f) => s + f.monthly_amount, 0);
-  const salaireMois = fixe("salaire");
-  const pretMois = fixe("pret");
+  const duMois = fixedForMonth(fixed, month);
+  const mensuel = (test: (kind: string) => boolean) => duMois.filter((f) => test(f.kind)).reduce((t, f) => t + f.monthly_amount, 0);
+  const salaireMois = mensuel((k) => k === "salaire");
+  const pretMois = mensuel((k) => k === "pret");
   // Autres charges fixes actives (parking de Bargny…) : tout ce qui compte dans le résultat, hors salaire et prêt
-  const autresFixesPour = (f0: string, t0: string) => fixed.filter((f) => f.kind !== "salaire" && f.kind !== "pret" && f.in_result && (!f.starts_on || f.starts_on <= t0) && (!f.ends_on || f.ends_on >= f0))
-    .reduce((s, f) => s + f.monthly_amount, 0);
-  const autresMois = autresFixesPour(from, to);
+  const autresMois = mensuel((k) => k !== "salaire" && k !== "pret");
   const reserve = fixed.find((f) => f.kind === "entretien" && f.in_result);
 
   // --- Journées travaillées ----------------------------------------------------
-  const worked = days.filter((d) => d.trips > 0 || d.net_yango > 0);
-  const sum = <T,>(a: T[], f: (x: T) => number) => a.reduce((s, x) => s + f(x), 0);
-  const netCourses = sum(worked, (d) => d.net_yango);
-  const commissions = sum(worked, (d) => d.commissions);
-  const bonus = sum(worked, (d) => d.bonus);
+  // Le net des autres applis (InDrive…) compte comme du net de courses
+  const worked = data.days.filter((d) => d.day >= from && d.day <= to && isWorked(d)).map((d) => ({ ...d, net_yango: d.net_yango + (d.other_income ?? 0) }));
+  const sum = <T,>(a: T[], f: (x: T) => number) => a.reduce((t, x) => t + f(x), 0);
+  const { bonus, commissions } = s;
   const trips = sum(worked, (d) => d.trips);
-  const chargesVar = expenses.filter((e) => !HORS_CHARGES_VARIABLES.has(e.category));
-  const chargesVariables = sum(chargesVar, (e) => e.amount);
   const recharges = sum(expenses.filter((e) => e.category === "recharge"), (e) => e.amount);
   const kwh = sum(expenses.filter((e) => e.category === "recharge" && e.kwh), (e) => Number(e.kwh));
   const rechargesAvecKwh = sum(expenses.filter((e) => e.category === "recharge" && e.kwh), (e) => e.amount);
   const peage = sum(expenses.filter((e) => (e.category as string) === "peage"), (e) => e.amount);
 
   // Prime du chauffeur : sur le net (déjà après frais Yango) + bonus des jours travaillés du mois
-  const prime = primeChauffeur({ total: netCourses + bonus, jours: worked.length, ...regle });
-
-  const aDate = resultat({
-    net: netCourses, commissions, bonus, chargesVariables,
-    salaire: prorata(salaireMois, ecoules, ouvres), pret: prorata(pretMois, ecoules, ouvres),
-    autresFixes: prorata(autresMois, ecoules, ouvres), prime: prime.prime,
-  });
+  const prime = primeChauffeur({ total: s.netYango, jours: worked.length, ...regle });
 
   // --- Heures : première course, trous, heures perdues ------------------------
   const parJour = new Map<string, JourHeures>();
@@ -144,7 +122,7 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
 
   // --- Projections ------------------------------------------------------------
   const scen = projections({
-    netAcquis: netCourses + bonus, chargesVariablesAcquises: chargesVariables, joursTravailles: worked.length,
+    netAcquis: s.netYango, autresRecettes: s.netRecettes - s.netYango, chargesVariablesAcquises: s.chargesVariables, joursTravailles: worked.length,
     joursOuvresEcoules: ecoules, joursOuvresRestants: restants, netParHeure,
     heuresPerduesParJour: jh.length ? perdues / 60 / jh.length : 0, salaireMois, pretMois, autresFixesMois: autresMois, prime: regle,
   });
@@ -160,20 +138,17 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
     net: d.net_yango + d.bonus,
     recharge: sum(expenses.filter((e) => e.spent_on === d.day && e.category === "recharge"), (e) => e.amount),
   }));
-  const maxSerie = Math.max(1, OBJ.netJour, ...serie.map((s) => s.net));
+  const maxSerie = Math.max(1, OBJ.netJour, ...serie.map((x) => x.net));
 
-  const moyNet = worked.length ? (netCourses + bonus) / worked.length : 0;
+  const moyNet = worked.length ? s.netYango / worked.length : 0;
   const moyCourses = worked.length ? trips / worked.length : 0;
-  const partRecharge = netCourses + bonus > 0 ? recharges / (netCourses + bonus) : 0;
+  const partRecharge = s.netYango > 0 ? recharges / (s.netYango) : 0;
   const label = `${MOIS[Number(month.slice(5)) - 1]} ${month.slice(0, 4)}`;
   const nextMonth = (() => { const [y, m] = month.split("-").map(Number); const t = new Date(Date.UTC(y, m, 1)); return `${t.getUTCFullYear()}-${String(t.getUTCMonth() + 1).padStart(2, "0")}`; })();
 
   // --- Depuis le début : un bilan par mois -----------------------------------------
-  type DRow = { day: string; trips: number; net_yango: number; bonus: number; commissions: number };
-  const allDays = ((allD.data ?? []) as (DRow & { other_income?: number })[]).map((d) => ({ ...d, net_yango: d.net_yango + (d.other_income ?? 0) })).filter((d) => d.trips > 0 || d.net_yango > 0);
-  const allExp = (allE.data ?? []) as { spent_on: string; category: string; amount: number; supplier: string | null }[];
   // Avances du propriétaire : mensualités payées sur son salaire + apports au coffre − remboursements (apport en sortie)
-  const avancesPret = sum(allExp.filter((e) => e.category === "credit" && (e.supplier ?? "").startsWith("Salaire du propriétaire")), (e) => e.amount);
+  const avancesPret = sum(data.expenses.filter((e) => e.category === "credit" && (e.supplier ?? "").startsWith("Salaire du propriétaire")), (e) => e.amount);
   const apports = sum(moves.filter((m) => m.kind === "apport"), (m) => (m.direction === "entree" ? m.amount : -m.amount));
   const duProprietaire = avancesPret + apports;
   // Coffre Réserve : dernier relevé, sinon calculé à partir des mouvements
@@ -183,32 +158,26 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
   // Règle (9/12) : plus de 20 000 fixes par mois ; tout le bénéfice au-delà du mois de charges va à la réserve jusqu'au plafond.
   const cibleCoffre = salaireMois + pretMois + autresMois;
   const cibleReserve = reserve?.cap_amount ?? 300000;
-  const rep = repartition({ benefice: Math.round(aDate.net), coffre: coffre?.amount ?? coffreCalc, cibleCoffre, reserve: reserveSolde, cibleReserve, du: avancesPret, avancesFrais: Math.max(0, apports) });
-  const moisListe = [...new Set([...allDays.map((d) => d.day.slice(0, 7)), ...allExp.map((e) => e.spent_on.slice(0, 7))])].sort();
+  const rep = repartition({ benefice: Math.round(s.profit), coffre: coffre?.amount ?? coffreCalc, cibleCoffre, reserve: reserveSolde, cibleReserve, du: avancesPret, avancesFrais: Math.max(0, apports) });
+  const moisListe = [...new Set([...data.days.filter(isWorked).map((d) => d.day.slice(0, 7)), ...data.expenses.map((e) => e.spent_on.slice(0, 7))])].sort();
   const bilan = moisListe.map((m) => {
-    const ds = allDays.filter((d) => d.day.startsWith(m));
-    const es = allExp.filter((e) => e.spent_on.startsWith(m) && !HORS_CHARGES_VARIABLES.has(e.category));
     const [f, t] = monthRange(m);
-    const tot = workingDaysInMonth(m);
-    const el = m < today.slice(0, 7) ? tot : m === today.slice(0, 7) ? workingDays(f, today) : 0;
-    const r = resultat({
-      net: sum(ds, (d) => d.net_yango), commissions: sum(ds, (d) => d.commissions), bonus: sum(ds, (d) => d.bonus),
-      chargesVariables: sum(es, (e) => e.amount), salaire: prorata(salaireMois, el, tot), pret: prorata(pretMois, el, tot),
-      autresFixes: prorata(autresFixesPour(f, t), el, tot),
-      prime: primeChauffeur({ total: sum(ds, (d) => d.net_yango + d.bonus), jours: ds.length, ...regle }).prime,
-    });
-    return { m, jours: ds.length, ouvres: el, recharge: sum(es.filter((e) => e.category === "recharge"), (e) => e.amount), ...r };
+    const ouvresM = m < today.slice(0, 7) ? workingDaysInMonth(m) : m === today.slice(0, 7) ? workingDays(f, today) : 0;
+    const x = summarize(data, f, t, null, defaultVehicle);
+    return { m, ouvres: ouvresM, recharge: x.byCategory.recharge ?? 0, ...x };
   });
-  const cumul = bilan.reduce((a, b) => ({
-    jours: a.jours + b.jours, ouvres: a.ouvres + b.ouvres, netYango: a.netYango + b.netYango, chargesVariables: a.chargesVariables + b.chargesVariables,
-    salaire: a.salaire + b.salaire, prime: a.prime + b.prime, exploitation: a.exploitation + b.exploitation, pret: a.pret + b.pret, net: a.net + b.net, recharge: a.recharge + b.recharge,
-  }), { jours: 0, ouvres: 0, netYango: 0, chargesVariables: 0, salaire: 0, prime: 0, exploitation: 0, pret: 0, net: 0, recharge: 0 });
+  const total = (k: "jours" | "ouvres" | "revenue" | "netYango" | "netRecettes" | "chargesVariables" | "salaire" | "prime" | "autresFixes" | "exploitation" | "pret" | "profit" | "recharge") => bilan.reduce((t, b) => t + b[k], 0);
+  const cumul = {
+    jours: total("jours"), ouvres: total("ouvres"), revenue: total("revenue"), netYango: total("netYango"), netRecettes: total("netRecettes"),
+    chargesVariables: total("chargesVariables"), salaire: total("salaire"), prime: total("prime"), autresFixes: total("autresFixes"),
+    exploitation: total("exploitation"), pret: total("pret"), profit: total("profit"), recharge: total("recharge"),
+  };
   // Seuil de rentabilité : jours à travailler par mois au rythme actuel pour couvrir salaire + prêt
   const margeJour = cumul.jours ? (cumul.netYango - cumul.recharge) / cumul.jours : 0;
   const fixesMois = salaireMois + pretMois + autresMois;
   const joursSeuil = margeJour > 0 ? fixesMois / margeJour : null;
 
-  const zones = statsZones((allR.data ?? []) as { day: string; at_time: string | null; net: number; amount_paid: number; pickup: string | null }[]);
+  const zones = statsZones(allRides);
   const totalZones = sum(zones, (z) => z.net);
 
   return (
@@ -232,36 +201,13 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
           Résultats {isCurrent ? `au ${ddmm(today)}` : "du mois"}
         </h2>
         <div className="cells grid-cols-2 sm:grid-cols-4">
-          <Tile label="Chiffre d'affaires" value={fcfa(aDate.ca)} sub={`Courses ${n(aDate.courses)} + bonus ${n(bonus)}`} tone="gold" />
-          <Tile label="Net Yango" value={fcfa(aDate.netYango)} sub={`Commissions Yango ${n(commissions)} (${aDate.courses ? Math.round((commissions / aDate.courses) * 100) : 0} %)`} />
-          <Tile label="Résultat d'exploitation" value={fcfa(aDate.exploitation)} tone={aDate.exploitation < 0 ? "red" : "green"} sub="Net − charges variables − salaire et prime − charges fixes" />
-          <Tile label="Résultat net" value={fcfa(aDate.net)} tone={aDate.net < 0 ? "red" : "green"} sub="Après mensualité du prêt" />
+          <Tile label="Chiffre d'affaires" value={fcfa(s.revenue)} tone="gold"
+            sub={`Yango ${n(s.revenueYango)}${s.revenueApps ? ` + autres applis ${n(s.revenueApps)}` : ""}${s.revenue - s.revenueYango - s.revenueApps ? ` + site et autres ${n(s.revenue - s.revenueYango - s.revenueApps)}` : ""} · bonus ${n(bonus)} à part`} />
+          <Tile label="Reste après commissions" value={fcfa(s.netRecettes)} sub={`Bonus compris · commissions Yango ${n(commissions)} (${s.revenueYango ? Math.round((commissions / s.revenueYango) * 100) : 0} %)`} />
+          <Tile label="Résultat d'exploitation" value={fcfa(s.exploitation)} tone={s.exploitation < 0 ? "red" : "green"} sub="Reste − charges variables − salaire et prime − charges fixes" />
+          <Tile label="Bénéfice (résultat net)" value={fcfa(s.profit)} tone={s.profit < 0 ? "red" : "green"} sub="Après mensualité du prêt" />
         </div>
-        <div className="-mx-4 mt-3 overflow-x-auto px-4 sm:mx-0 sm:px-0">
-          <table className="w-full min-w-[20rem] text-[13px] tabular-nums">
-            <tbody>
-              {[
-                ["Montant payé par les passagers", aDate.courses, ""],
-                ["+ Bonus Yango", bonus, ""],
-                ["= Chiffre d'affaires", aDate.ca, "font-bold"],
-                ["− Commissions Yango", -commissions, ""],
-                ["= Net Yango", aDate.netYango, "font-bold"],
-                [`− Charges variables (recharges ${n(recharges)}, entretien, lavage…)`, -chargesVariables, ""],
-                [`− Salaire chauffeur${isCurrent ? ` (prorata ${ecoules}/${ouvres} j)` : ""}`, -aDate.salaire, ""],
-                [`− Prime chauffeur (${regle.taux.toLocaleString("fr-FR")} % au-delà de ${n(regle.seuil)} F / jour)`, -aDate.prime, ""],
-                ...(autresMois > 0 ? [[`− Autres charges fixes (${n(autresMois)} / mois : parking…)${isCurrent ? ` (prorata ${ecoules}/${ouvres} j)` : ""}`, -aDate.autresFixes, ""]] : []),
-                ["= Résultat d'exploitation", aDate.exploitation, "font-bold"],
-                [`− Mensualité du prêt${isCurrent ? ` (prorata ${ecoules}/${ouvres} j)` : ""}`, -aDate.pret, ""],
-                ["= Résultat net", aDate.net, "font-bold border-t-2 border-ink"],
-              ].map(([l, v, c]) => (
-                <tr key={l as string} className={`border-b border-line ${c}`}>
-                  <td className="py-1.5 pr-3">{l}</td>
-                  <td className={`py-1.5 text-right ${(v as number) < 0 && (c as string).includes("bold") ? "text-rose-700" : ""}`}>{n(v as number)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <div className="mt-3"><ResultTable s={s} prorata={isCurrent ? `prorata ${ecoules}/${ouvres} j` : undefined} /></div>
         {peage > 0 && <p className="mt-2 text-[12px] text-neutral-500">Péage ({n(peage)}) : frais personnel, non compté dans les charges du véhicule.</p>}
       </section>
 
@@ -282,8 +228,8 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
               ? `${regle.taux.toLocaleString("fr-FR")} % × ${n(prime.moyenne - regle.seuil)} × ${prime.jours} j`
               : prime.jours ? `Il manque ${n(prime.manqueParJour)} F par jour en moyenne` : "Aucun jour travaillé"}
             tone={prime.prime > 0 ? "green" : undefined} />
-          <Tile label="À lui verser" value={fcfa(aDate.salaire + prime.prime)} tone="gold"
-            sub={`Salaire ${n(aDate.salaire)}${isCurrent ? ` (prorata ${ecoules}/${ouvres} j)` : ""} + prime ${n(prime.prime)}`} />
+          <Tile label="À lui verser" value={fcfa(s.salaire + prime.prime)} tone="gold"
+            sub={`Salaire ${n(s.salaire)}${isCurrent ? ` (prorata ${ecoules}/${ouvres} j)` : ""} + prime ${n(prime.prime)}`} />
         </div>
         {isCurrent && worked.length > 0 && (
           <p className="mt-3 border-l-2 border-gold bg-neutral-50 px-3 py-2 text-[13px] leading-relaxed">
@@ -306,7 +252,7 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
           <Objectif label="Courses par jour" valeur={moyCourses.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} cible={String(OBJ.coursesJour)} ok={moyCourses >= OBJ.coursesJour} />
           <Objectif label="Recharge en part du net" valeur={`${Math.round(partRecharge * 100)} %`} cible={`≤ ${OBJ.rechargeMax * 100} %`} ok={partRecharge <= OBJ.rechargeMax}
             detail={kwh > 0 ? `${n(kwh)} kWh à ${n(rechargesAvecKwh / kwh)} F/kWh en moyenne` : undefined} />
-          <Objectif label="Résultat net" valeur={n(aDate.net)} cible="≥ 0" ok={aDate.net >= 0} />
+          <Objectif label="Résultat net" valeur={n(s.profit)} cible="≥ 0" ok={s.profit >= 0} />
           <Objectif label="Coffre" valeur={coffre ? n(coffre.amount) : "—"} cible={`≥ ${n(OBJ.coffre)}`} ok={!!coffre && coffre.amount >= OBJ.coffre} />
         </ul>
       </section>
@@ -389,15 +335,15 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
           <div className="border border-line p-3">
             <div className="relative flex h-40 items-end gap-1">
               <div aria-hidden className="absolute inset-x-0 border-t border-dashed border-emerald-600" style={{ bottom: `${(OBJ.netJour / maxSerie) * 100}%` }} />
-              {serie.map((s) => (
-                <div key={s.day} className="flex h-full flex-1 items-end justify-center gap-[2px]" title={`${ddmm(s.day)} : net ${n(s.net)}, recharge ${n(s.recharge)}`}>
-                  <div className="w-1/2 max-w-5 bg-gold-grad" style={{ height: `${(s.net / maxSerie) * 100}%` }} />
-                  <div className="w-1/2 max-w-5 bg-ink" style={{ height: `${(s.recharge / maxSerie) * 100}%` }} />
+              {serie.map((x) => (
+                <div key={x.day} className="flex h-full flex-1 items-end justify-center gap-[2px]" title={`${ddmm(x.day)} : net ${n(x.net)}, recharge ${n(x.recharge)}`}>
+                  <div className="w-1/2 max-w-5 bg-gold-grad" style={{ height: `${(x.net / maxSerie) * 100}%` }} />
+                  <div className="w-1/2 max-w-5 bg-ink" style={{ height: `${(x.recharge / maxSerie) * 100}%` }} />
                 </div>
               ))}
             </div>
             <div className="mt-1 flex gap-1 text-center text-[9px] text-neutral-500">
-              {serie.map((s) => <span key={s.day} className="flex-1">{s.day.slice(8)}</span>)}
+              {serie.map((x) => <span key={x.day} className="flex-1">{x.day.slice(8)}</span>)}
             </div>
             <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-neutral-600">
               <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 bg-gold-grad" /> Net Yango + bonus</span>
@@ -416,13 +362,13 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
             {isCurrent ? `${restants} jours ouvrés restants` : "Mois terminé"} · taux d&apos;activité constaté {ecoules ? Math.round(Math.min(1, worked.length / ecoules) * 100) : 0} % ({worked.length} jours travaillés sur {ecoules} jours ouvrés) · salaire {n(salaireMois)} (+ prime selon le rythme), prêt {n(pretMois)}{autresMois > 0 && <> et autres charges fixes {n(autresMois)}</>} comptés en entier.
           </p>
           <div className="cells grid-cols-1 sm:grid-cols-3">
-            {scen.map((s) => (
-              <div key={s.key} className="bg-white p-4">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-neutral-500">{s.label}</p>
-                <p className="mt-1 text-[12px] text-neutral-600">{n(s.netParJour)} net / jour travaillé</p>
-                <p className="mt-2 text-[12px]">Net du mois : <strong className="tabular-nums">{n(s.netMois)}</strong></p>
-                <p className="text-[12px]">Prime chauffeur : <strong className="tabular-nums">{n(s.prime)}</strong></p>
-                <p className="text-[12px]">Résultat net : <strong className={`tabular-nums ${s.resultatMois < 0 ? "text-rose-700" : "text-emerald-700"}`}>{n(s.resultatMois)}</strong></p>
+            {scen.map((x) => (
+              <div key={x.key} className="bg-white p-4">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-neutral-500">{x.label}</p>
+                <p className="mt-1 text-[12px] text-neutral-600">{n(x.netParJour)} net / jour travaillé</p>
+                <p className="mt-2 text-[12px]">Net du mois : <strong className="tabular-nums">{n(x.netMois)}</strong></p>
+                <p className="text-[12px]">Prime chauffeur : <strong className="tabular-nums">{n(x.prime)}</strong></p>
+                <p className="text-[12px]">Résultat net : <strong className={`tabular-nums ${x.resultatMois < 0 ? "text-rose-700" : "text-emerald-700"}`}>{n(x.resultatMois)}</strong></p>
               </div>
             ))}
           </div>
@@ -434,13 +380,13 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
       {bilan.length > 0 && (
         <section aria-labelledby="cumul">
           <h2 id="cumul" className="mb-1 text-[13px] font-bold uppercase tracking-[0.07em]">Depuis le début</h2>
-          <p className="mb-3 text-[11px] text-neutral-500">Salaire et prêt comptés au prorata des jours ouvrés de chaque mois. Recharges = charges variables principales.</p>
+          <p className="mb-3 text-[11px] text-neutral-500">Même calcul que Finances et Rapport. Salaire, prêt et parking comptés au prorata des jours ouvrés de chaque mois.</p>
           <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
-            <table className="w-full min-w-[40rem] whitespace-nowrap text-[12px] tabular-nums">
+            <table className="w-full min-w-[48rem] whitespace-nowrap text-[12px] tabular-nums">
               <thead>
                 <tr className="border-b border-ink text-left text-[10px] uppercase tracking-[0.06em] text-neutral-500">
-                  <th className="py-2 pr-2">Mois</th><th className="px-2 text-right">Jours</th><th className="px-2 text-right">Net + bonus</th>
-                  <th className="px-2 text-right">Charges var.</th><th className="px-2 text-right">Salaire</th><th className="px-2 text-right">Prime</th><th className="px-2 text-right">Exploitation</th>
+                  <th className="py-2 pr-2">Mois</th><th className="px-2 text-right">Jours</th><th className="px-2 text-right">CA</th><th className="px-2 text-right">Après commissions</th>
+                  <th className="px-2 text-right">Charges var.</th><th className="px-2 text-right">Salaire</th><th className="px-2 text-right">Prime</th><th className="px-2 text-right">Autres fixes</th><th className="px-2 text-right">Exploitation</th>
                   <th className="px-2 text-right">Prêt</th><th className="px-2 text-right">Résultat net</th>
                 </tr>
               </thead>
@@ -449,13 +395,15 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
                   <tr key={b.m} className={`border-b border-line ${b.m === "total" ? "border-t-2 border-ink font-bold" : ""}`}>
                     <td className="py-1.5 pr-2 capitalize">{b.label}</td>
                     <td className="px-2 text-right">{b.jours}/{b.ouvres}</td>
-                    <td className="px-2 text-right">{n(b.netYango)}</td>
+                    <td className="px-2 text-right font-semibold">{n(b.revenue)}</td>
+                    <td className="px-2 text-right">{n(b.netRecettes)}</td>
                     <td className="px-2 text-right">{n(b.chargesVariables)}</td>
                     <td className="px-2 text-right">{n(b.salaire)}</td>
                     <td className="px-2 text-right">{n(b.prime)}</td>
+                    <td className="px-2 text-right">{n(b.autresFixes)}</td>
                     <td className={`px-2 text-right ${b.exploitation < 0 ? "text-rose-700" : "text-emerald-700"}`}>{n(b.exploitation)}</td>
                     <td className="px-2 text-right">{n(b.pret)}</td>
-                    <td className={`px-2 text-right font-semibold ${b.net < 0 ? "text-rose-700" : "text-emerald-700"}`}>{n(b.net)}</td>
+                    <td className={`px-2 text-right font-semibold ${b.profit < 0 ? "text-rose-700" : "text-emerald-700"}`}>{n(b.profit)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -511,8 +459,8 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
         </div>
         <div className="mt-3 border border-line p-3 text-[13px]">
           <p className="font-semibold">Répartition du bénéfice {isPast ? "de ce mois" : "(estimation sur le résultat à date)"}</p>
-          {aDate.net <= 0 ? (
-            <p className="mt-1 text-neutral-600">Pas de bénéfice ({n(aDate.net)}) : rien à répartir. Tout reste dans le coffre.</p>
+          {s.profit <= 0 ? (
+            <p className="mt-1 text-neutral-600">Pas de bénéfice ({n(s.profit)}) : rien à répartir. Tout reste dans le coffre.</p>
           ) : (
             <ul className="mt-1 space-y-0.5 tabular-nums">
               <li>Garder dans le coffre de fonctionnement : <strong>{n(rep.garderCoffre)}</strong> <span className="text-neutral-500">(cible {n(cibleCoffre)})</span></li>

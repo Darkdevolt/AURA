@@ -31,7 +31,7 @@ describe("rapport", () => {
     const buf = await buildReportWorkbook(r, null);
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(buf);
-    expect(wb.worksheets.map((w) => w.name)).toEqual(["Synthèse", "Mensuel", "Véhicules", "Courses", "Dépenses", "Revenus hors site"]);
+    expect(wb.worksheets.map((w) => w.name)).toEqual(["Synthèse", "Mensuel", "Véhicules", "Journées Yango", "Courses", "Dépenses", "Revenus hors site"]);
     expect(wb.getWorksheet("Courses")!.rowCount).toBe(11);
     expect(wb.getWorksheet("Dépenses")!.rowCount).toBe(8);
     const synth = wb.getWorksheet("Synthèse")!;

@@ -103,12 +103,28 @@ export async function saveJournee(input: JourneeInput): Promise<{ ok: boolean; m
     if (e3) return { ok: false, message: `Journée enregistrée, mais mouvements du coffre refusés : ${e3.message}` };
   }
 
-  const at = `${day}T23:59:00+00:00`;
-  const balances = [
-    input.vault_balance !== null && { at, account: "coffre", amount: int(input.vault_balance), note: "Solde du coffre le soir (saisie de la journée)" },
-    input.yango_balance !== null && { at, account: "yango", amount: int(input.yango_balance), note: "Solde Yango le soir (saisie de la journée)" },
-  ].filter(Boolean);
-  if (balances.length) await supabase.from("luxus_balances").insert(balances as never);
+  // Relevés de solde : un seul par journée et par compte. Pour aujourd'hui, l'heure réelle (jamais dans le futur).
+  const soir = `${day}T23:59:00+00:00`;
+  const at = Date.parse(soir) > Date.now() ? new Date().toISOString() : soir;
+  const releves = [
+    { account: "coffre", amount: input.vault_balance, note: "Solde du coffre le soir (saisie de la journée)" },
+    { account: "yango", amount: input.yango_balance, note: "Solde Yango le soir (saisie de la journée)" },
+  ];
+  for (const x of releves) {
+    if (x.amount === null) continue;
+    const { data: deja, error: e4 } = await supabase.from("luxus_balances").select("id, amount")
+      .eq("account", x.account).eq("note", x.note).gte("at", `${day}T00:00:00+00:00`).lte("at", soir).order("at", { ascending: false }).limit(1);
+    if (e4) return { ok: false, message: `Journée enregistrée, mais solde non relu : ${e4.message}` };
+    const amount = int(x.amount);
+    if (deja?.length) {
+      if (deja[0].amount === amount) continue; // rien de neuf : on garde l'heure du premier relevé
+      const { error: e5 } = await supabase.from("luxus_balances").update({ amount, at }).eq("id", deja[0].id);
+      if (e5) return { ok: false, message: `Journée enregistrée, mais solde refusé : ${e5.message}` };
+    } else {
+      const { error: e6 } = await supabase.from("luxus_balances").insert({ at, account: x.account, amount, note: x.note });
+      if (e6) return { ok: false, message: `Journée enregistrée, mais solde refusé : ${e6.message}` };
+    }
+  }
 
   revalidatePath("/admin", "layout");
   return { ok: true, message: "Journée enregistrée." };

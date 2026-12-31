@@ -30,13 +30,46 @@ export const incomes = [
   { id: "i3", earned_on: "2026-11-15", vehicle_id: V, source: "direct", amount: 60000, trips: 5, payment_method: "cash", note: "Mise à disposition mariage", receipt_path: null, source_kind: "manuel", created_at: "" },
 ];
 
-/** Faux client Supabase : from(table).select().order() renvoie les données ci-dessus. */
-export function fakeSupabase() {
-  const data: Record<string, unknown[]> = { luxus_vehicles: vehicles, luxus_bookings: bookings, luxus_expenses: expenses, luxus_incomes: incomes };
-  return {
-    from(table: string) {
-      const q = { select: () => q, order: () => Promise.resolve({ data: data[table] ?? [], error: null }) };
-      return q;
-    },
-  } as never;
+const MAX_ROWS = 1000;
+type Row = Record<string, unknown>;
+
+/**
+ * Faux client Supabase : filtres, tri, pages, et la limite de 1 000 lignes par requête du vrai.
+ * `extra` ajoute ou remplace des tables.
+ */
+export function fakeSupabase(extra: Record<string, unknown[]> = {}, failing: string[] = []) {
+  const data: Record<string, unknown[]> = {
+    luxus_vehicles: vehicles, luxus_bookings: bookings, luxus_expenses: expenses, luxus_incomes: incomes, ...extra,
+  };
+  const from = (table: string) => {
+    let rows = [...((data[table] ?? []) as Row[])];
+    const sorts: [string, number][] = [];
+    let a = 0, b = Infinity;
+    const keep = (f: (r: Row) => boolean) => { rows = rows.filter(f); return q; };
+    const cmp = (x: unknown, y: unknown) => (x === y ? 0 : (x as string) < (y as string) ? -1 : 1);
+    const run = () => {
+      if (failing.includes(table)) return { data: null, error: { message: "refusé" } };
+      const out = [...rows].sort((x, y) => sorts.reduce((t, [k, d]) => t || cmp(x[k], y[k]) * d, 0));
+      return { data: out.slice(a, Math.min(b, a + MAX_ROWS)), error: null };
+    };
+    const one = () => { const x = run(); return Promise.resolve(x.error ? x : { data: x.data![0] ?? null, error: null }); };
+    const q = {
+      select: () => q,
+      order: (k: string, o?: { ascending?: boolean }) => { sorts.push([k, o?.ascending === false ? -1 : 1]); return q; },
+      range: (x: number, y: number) => { a = x; b = y + 1; return q; },
+      limit: (x: number) => { b = a + x; return q; },
+      eq: (k: string, v: unknown) => keep((r) => r[k] === v),
+      in: (k: string, v: unknown[]) => keep((r) => v.includes(r[k])),
+      gte: (k: string, v: string) => keep((r) => (r[k] as string) >= v),
+      lte: (k: string, v: string) => keep((r) => (r[k] as string) <= v),
+      gt: (k: string, v: string) => keep((r) => (r[k] as string) > v),
+      lt: (k: string, v: string) => keep((r) => (r[k] as string) < v),
+      not: (k: string) => keep((r) => r[k] !== null && r[k] !== undefined),
+      single: one,
+      maybeSingle: one,
+      then: (ok: (x: ReturnType<typeof run>) => unknown, ko?: (e: unknown) => unknown) => Promise.resolve(run()).then(ok, ko),
+    };
+    return q;
+  };
+  return { from } as never;
 }

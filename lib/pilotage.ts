@@ -73,53 +73,6 @@ export function analyseJour(rideTimes: string[], rechargeStarts: string[] = [], 
   return { first, last, rides: t.length, span, trous, trouMinutes, retard: Math.max(0, first - cible), actives: Math.max(0, span - trouMinutes) };
 }
 
-export interface Resultat {
-  /** montant payé par les passagers (net + commissions) */
-  courses: number;
-  bonus: number;
-  /** chiffre d'affaires = courses + bonus */
-  ca: number;
-  commissions: number;
-  /** net Yango + bonus */
-  netYango: number;
-  chargesVariables: number;
-  salaire: number;
-  /** Prime du chauffeur (part variable du salaire) */
-  prime: number;
-  /** Autres charges fixes du mois (parking…), hors salaire et prêt */
-  autresFixes: number;
-  /** résultat d'exploitation = net Yango − charges variables − salaire − prime − autres charges fixes */
-  exploitation: number;
-  pret: number;
-  /** résultat net = exploitation − mensualité du prêt */
-  net: number;
-}
-
-export function resultat(p: { net: number; commissions: number; bonus: number; chargesVariables: number; salaire: number; pret: number; autresFixes?: number; prime?: number }): Resultat {
-  const courses = p.net + p.commissions;
-  const netYango = p.net + p.bonus;
-  const autresFixes = p.autresFixes ?? 0;
-  const prime = p.prime ?? 0;
-  const exploitation = netYango - p.chargesVariables - p.salaire - prime - autresFixes;
-  return {
-    courses,
-    bonus: p.bonus,
-    ca: courses + p.bonus,
-    commissions: p.commissions,
-    netYango,
-    chargesVariables: p.chargesVariables,
-    salaire: p.salaire,
-    prime,
-    autresFixes,
-    exploitation,
-    pret: p.pret,
-    net: exploitation - p.pret,
-  };
-}
-
-/** Catégories de dépenses qui ne sont pas des charges variables du véhicule */
-export const HORS_CHARGES_VARIABLES = new Set(["peage", "salaire", "credit"]);
-
 export interface Scenario {
   key: "prudent" | "actuel" | "sans_temps_mort";
   label: string;
@@ -149,6 +102,8 @@ export function projections(p: {
   salaireMois: number;
   pretMois: number;
   autresFixesMois?: number; // autres charges fixes (parking…)
+  /** recettes hors Yango déjà acquises (réservations du site…) : comptées une fois, sans être projetées */
+  autresRecettes?: number;
   /** règle de prime du chauffeur (seuil en F / jour, taux en %) */
   prime?: { seuil: number; taux: number };
 }): Scenario[] {
@@ -162,7 +117,7 @@ export function projections(p: {
     const charges = p.chargesVariablesAcquises + chargesParJour * aVenir;
     const joursMois = p.joursTravailles + aVenir;
     const prime = p.prime ? primeChauffeur({ total: netMois, jours: joursMois, ...p.prime }).prime : 0;
-    return { key, label, netParJour, netMois, joursMois, prime, resultatMois: netMois - charges - p.salaireMois - prime - p.pretMois - (p.autresFixesMois ?? 0) };
+    return { key, label, netParJour, netMois, joursMois, prime, resultatMois: netMois + (p.autresRecettes ?? 0) - charges - p.salaireMois - prime - p.pretMois - (p.autresFixesMois ?? 0) };
   };
   return [
     make("prudent", "Prudent (−15 %)", moyenne * 0.85),

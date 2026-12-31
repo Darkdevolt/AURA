@@ -50,7 +50,9 @@ export default async function SettingsPage() {
                     <p className="text-[11px] text-neutral-500">{FIXED_COST_KINDS[c.kind]} · {vName(c.vehicle_id)}{c.in_result ? "" : " · états financiers uniquement"}</p>
                     {c.cap_amount ? (
                       <p className="mt-0.5 text-[11px] font-semibold text-gold-dark">
-                        Plafond {fcfa(c.cap_amount)} : atteint {capReachedLabel(c.starts_on, c.monthly_amount, c.cap_amount)} s&apos;il n&apos;y a pas de réparation, puis la mise de côté s&apos;arrête.
+                        {c.monthly_amount > 0
+                          ? <>Plafond {fcfa(c.cap_amount)} : atteint {capReachedLabel(c.starts_on, c.monthly_amount, c.cap_amount)} s&apos;il n&apos;y a pas de réparation, puis la mise de côté s&apos;arrête.</>
+                          : <>Objectif {fcfa(c.cap_amount)} : pas de montant fixe par mois, on y met l&apos;excédent du mois.</>}
                       </p>
                     ) : null}
                   </div>

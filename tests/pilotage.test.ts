@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { analyseJour, duree, hhmm, primeChauffeur, PRIME_DEFAUT, projections, prorata, repartition, resultat, statsZones, toMinutes, zoneOf } from "@/lib/pilotage";
+import { analyseJour, duree, hhmm, primeChauffeur, PRIME_DEFAUT, projections, prorata, repartition, statsZones, toMinutes, zoneOf } from "@/lib/pilotage";
 
 describe("heures", () => {
   it("convertit les heures", () => {
@@ -24,14 +24,7 @@ describe("heures", () => {
   });
 });
 
-describe("résultat", () => {
-  it("calcule exploitation et net (3/12)", () => {
-    const r = resultat({ net: 21259, commissions: 4141, bonus: 0, chargesVariables: 8119, salaire: 3846, pret: 6024 });
-    expect(r.courses).toBe(25400);
-    expect(r.exploitation).toBe(21259 - 8119 - 3846);
-    expect(r.net).toBe(r.exploitation - 6024);
-  });
-
+describe("charges fixes", () => {
   it("prorata des charges fixes", () => {
     expect(prorata(100000, 6, 26)).toBeCloseTo(23077, 0);
     expect(prorata(100000, 30, 26)).toBe(100000);
@@ -100,12 +93,6 @@ describe("répartition du bénéfice", () => {
 });
 
 describe("autres charges fixes", () => {
-  it("retire le parking du résultat d'exploitation", () => {
-    const r = resultat({ net: 300000, commissions: 50000, bonus: 0, chargesVariables: 100000, salaire: 100000, pret: 156633, autresFixes: 30000 });
-    expect(r.autresFixes).toBe(30000);
-    expect(r.exploitation).toBe(70000);
-    expect(r.net).toBe(70000 - 156633);
-  });
   it("le compte dans les projections", () => {
     const base = { netAcquis: 100000, chargesVariablesAcquises: 30000, joursTravailles: 4, joursOuvresEcoules: 4, joursOuvresRestants: 0, netParHeure: 0, heuresPerduesParJour: 0, salaireMois: 100000, pretMois: 156633 };
     const sans = projections(base)[1].resultatMois;
@@ -132,11 +119,6 @@ describe("prime du chauffeur", () => {
   });
   it("seuil et taux modifiables", () => {
     expect(primeChauffeur({ total: 35000 * 20, jours: 20, seuil: 25000, taux: 10 }).prime).toBe(20000);
-  });
-  it("est retirée du résultat d'exploitation", () => {
-    const r = resultat({ net: 900000, commissions: 0, bonus: 10000, chargesVariables: 100000, salaire: 100000, pret: 156633, prime: 32500 });
-    expect(r.prime).toBe(32500);
-    expect(r.exploitation).toBe(910000 - 100000 - 100000 - 32500);
   });
   it("est projetée sur le mois complet", () => {
     // 10 jours à 35 000 F, 16 jours à venir au même rythme → 26 jours à 35 000 F

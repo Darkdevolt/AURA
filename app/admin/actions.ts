@@ -270,6 +270,12 @@ export async function saveEntry(_: ActionResult | null, form: FormData): Promise
   } else if (kind === "revenu") {
     const source = String(form.get("source"));
     if (!(source in INCOME_SOURCES)) return { ok: false, message: "Source invalide." };
+    if (source === "yango") {
+      // Yango se saisit dans « Journées » : le même jour aux deux endroits compterait deux fois
+      const { data: jour, error: e0 } = await supabase.from("luxus_days").select("day").eq("day", date).or("trips.gt.0,cash_collected.gt.0").limit(1);
+      if (e0) return { ok: false, message: e0.message };
+      if (jour?.length) return { ok: false, message: "Les courses Yango de ce jour sont déjà comptées dans « Journées ». Les ajouter ici les compterait deux fois." };
+    }
     const trips = intOrNull(form.get("trips"));
     const { error } = await supabase.from("luxus_incomes").insert({
       ...common,

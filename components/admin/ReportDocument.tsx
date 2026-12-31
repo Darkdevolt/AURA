@@ -1,15 +1,16 @@
 import Logo from "@/components/Logo";
+import { CHARGE_LABELS, type ChargeKey } from "@/lib/finance";
 import { formatFcfa } from "@/lib/pricing";
 import type { ReportData } from "@/lib/report";
 import { dakarDate, dakarTime } from "@/lib/time";
-import { EXPENSE_CATEGORIES, INCOME_SOURCES, MONEY_LABELS, type ExpenseCategory } from "@/lib/types";
+import { INCOME_SOURCES, MONEY_LABELS } from "@/lib/types";
 
 const MONTHS_FR = ["Janv.", "Févr.", "Mars", "Avr.", "Mai", "Juin", "Juil.", "Août", "Sept.", "Oct.", "Nov.", "Déc."];
 const monthLabel = (m: string) => `${MONTHS_FR[Number(m.slice(5)) - 1]} ${m.slice(2, 4)}`;
 const frDate = (d: string) => d.split("-").reverse().join("/");
 const pct = (n: number | null) => (n === null ? "—" : `${n.toLocaleString("fr-FR")} %`);
 const PAY_LABELS: Record<string, string> = { ...MONEY_LABELS, non_renseigne: "Non renseigné" };
-const SOURCE_LABELS: Record<string, string> = { site: "Réservations du site", ...INCOME_SOURCES };
+const SOURCE_LABELS: Record<string, string> = { site: "Réservations du site", autres_applis: "Autres applis (InDrive…)", ...INCOME_SOURCES };
 
 function H2({ children }: { children: React.ReactNode }) {
   return <h2 className="mb-3 border-b-2 border-ink pb-1 text-[12px] font-bold uppercase tracking-[0.08em]">{children}</h2>;
@@ -20,7 +21,7 @@ export default function ReportDocument({ r, vehName }: { r: ReportData; vehName:
   const period = r.period;
   const s = r.summary;
   const maxBar = Math.max(1, ...r.monthly.flatMap((m) => [m.revenue, m.expenses]));
-  const cats = (Object.entries(s.byCategory) as [ExpenseCategory, number][]).sort((a, b) => b[1] - a[1]);
+  const cats = (Object.entries(s.byCategory) as [ChargeKey, number][]).sort((a, b) => b[1] - a[1]);
   const generated = Date.parse(r.generatedAt);
   return (
     <>
@@ -49,8 +50,8 @@ export default function ReportDocument({ r, vehName }: { r: ReportData; vehName:
                 ["Marge", pct(s.margin)],
                 ["Courses réalisées", String(s.trips)],
                 ["Kilomètres (site)", `${s.km.toLocaleString("fr-FR")} km`],
-                ["Recette / km", s.revenuePerKm === null ? "—" : formatFcfa(s.revenuePerKm)],
-                ["Panier moyen", r.activity.avgTicket === null ? "—" : formatFcfa(r.activity.avgTicket)],
+                ["Bonus Yango (à part)", formatFcfa(s.bonus)],
+                ["Panier moyen (site)", r.activity.avgTicket === null ? "—" : formatFcfa(r.activity.avgTicket)],
               ].map(([k, v]) => (
                 <div key={k} className="bg-white p-3">
                   <p className="text-[9px] font-semibold uppercase tracking-[0.08em] text-neutral-500">{k}</p>
@@ -77,10 +78,10 @@ export default function ReportDocument({ r, vehName }: { r: ReportData; vehName:
               <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 bg-gold" /> Chiffre d&apos;affaires</span>
               <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 bg-ink" /> Dépenses</span>
             </p>
-            <div className="overflow-x-auto print:overflow-visible"><table className="mt-3 w-full min-w-[30rem] text-[11px] tabular-nums print:min-w-0">
+            <div className="overflow-x-auto print:overflow-visible"><table className="mt-3 w-full min-w-[40rem] text-[11px] tabular-nums print:min-w-0">
               <thead>
                 <tr className="border-b border-ink text-left text-[9px] uppercase tracking-[0.06em] text-neutral-500">
-                  <th className="py-1.5">Mois</th><th className="text-right">CA site</th><th className="text-right">Autres</th><th className="text-right">CA total</th><th className="text-right">Dépenses</th><th className="text-right">Résultat</th><th className="text-right">Marge</th>
+                  <th className="py-1.5">Mois</th><th className="text-right">CA site</th><th className="text-right">Yango et hors site</th><th className="text-right">CA total</th><th className="text-right">Bonus et autres Yango</th><th className="text-right">Dépenses</th><th className="text-right">Résultat</th><th className="text-right">Marge</th>
                 </tr>
               </thead>
               <tbody>
@@ -90,6 +91,7 @@ export default function ReportDocument({ r, vehName }: { r: ReportData; vehName:
                     <td className="text-right">{formatFcfa(m.revenueSite)}</td>
                     <td className="text-right">{formatFcfa(m.revenueOther)}</td>
                     <td className="text-right font-semibold">{formatFcfa(m.revenue)}</td>
+                    <td className="text-right">{formatFcfa(m.bonus)}</td>
                     <td className="text-right">{formatFcfa(m.expenses)}</td>
                     <td className={`text-right font-semibold ${m.profit < 0 ? "text-rose-700" : ""}`}>{formatFcfa(m.profit)}</td>
                     <td className="text-right">{pct(m.margin)}</td>
@@ -100,6 +102,7 @@ export default function ReportDocument({ r, vehName }: { r: ReportData; vehName:
                   <td className="text-right">{formatFcfa(s.revenueSite)}</td>
                   <td className="text-right">{formatFcfa(s.revenueOther)}</td>
                   <td className="text-right">{formatFcfa(s.revenue)}</td>
+                  <td className="text-right">{formatFcfa(s.bonus + s.ajustement)}</td>
                   <td className="text-right">{formatFcfa(s.expenses)}</td>
                   <td className={`text-right ${s.profit < 0 ? "text-rose-700" : ""}`}>{formatFcfa(s.profit)}</td>
                   <td className="text-right">{pct(s.margin)}</td>
@@ -129,7 +132,7 @@ export default function ReportDocument({ r, vehName }: { r: ReportData; vehName:
               <ul className="space-y-1.5 text-[12px]">
                 {cats.map(([c, v]) => (
                   <li key={c}>
-                    <div className="flex justify-between"><span>{EXPENSE_CATEGORIES[c]}</span><span className="tabular-nums font-semibold">{formatFcfa(v)} <span className="font-normal text-neutral-500">({Math.round((v / s.expenses) * 100)} %)</span></span></div>
+                    <div className="flex justify-between"><span>{CHARGE_LABELS[c]}</span><span className="tabular-nums font-semibold">{formatFcfa(v)} <span className="font-normal text-neutral-500">({Math.round((v / s.expenses) * 100)} %)</span></span></div>
                     <div className="mt-0.5 h-1 bg-neutral-100"><div className="h-full bg-ink" style={{ width: `${(v / s.expenses) * 100}%`, printColorAdjust: "exact", WebkitPrintColorAdjust: "exact" }} /></div>
                   </li>
                 ))}
@@ -182,9 +185,11 @@ export default function ReportDocument({ r, vehName }: { r: ReportData; vehName:
           </section>
 
           <footer className="border-t border-line pt-3 text-[9px] leading-relaxed text-neutral-500">
-            Chiffre d&apos;affaires = courses réservées sur le site et terminées (prix encaissé, à défaut prix estimé) + revenus
-            enregistrés hors site. Dépenses = justificatifs saisis ou scannés. Montants en francs CFA (XOF). Document généré
-            automatiquement depuis le système de gestion Luxus Asaad.
+            Chiffre d&apos;affaires = espèces encaissées sur Yango et les autres applis + courses réservées sur le site et terminées
+            (prix encaissé, à défaut prix estimé) + revenus saisis hors site. Le bonus Yango est présenté à part. Dépenses = commissions
+            Yango, dépenses saisies ou scannées, salaire, prime et autres charges fixes, mensualité du prêt (au prorata des jours ouvrés pour
+            le mois en cours). Résultat = chiffre d&apos;affaires + bonus et autres Yango (courses par carte, arrondis) − dépenses. Montants
+            en francs CFA (XOF). Document généré automatiquement depuis le système de gestion Luxus Asaad.
           </footer>
         </div>
       </article>
