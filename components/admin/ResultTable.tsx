@@ -22,8 +22,7 @@ export default function ResultTable({ s, prorata }: { s: Summary; prorata?: stri
     { l: `− Salaire du chauffeur${p}`, v: -s.salaire },
     { l: "− Prime du chauffeur", v: -s.prime },
     s.autresFixes !== 0 && { l: `− Autres charges fixes, parking…${p}`, v: -s.autresFixes },
-    { l: "= Résultat d'exploitation", v: s.exploitation, total: true },
-    { l: `− Mensualité du prêt${p}`, v: -s.pret },
+    s.pret !== 0 && { l: "− Mensualité du prêt, payée par le coffre", v: -s.pret },
     { l: "= Bénéfice (résultat net)", v: s.profit, total: true, last: true },
   ] as (Line | false)[]).filter((x): x is Line => !!x);
   return (
@@ -38,6 +37,9 @@ export default function ResultTable({ s, prorata }: { s: Summary; prorata?: stri
           ))}
         </tbody>
       </table>
+      {s.pretPersonnel > 0 && (
+        <p className="mt-2 text-[12px] text-neutral-500">À part, pas compté : prêt payé par toi, {n(s.pretPersonnel)}.</p>
+      )}
     </div>
   );
 }

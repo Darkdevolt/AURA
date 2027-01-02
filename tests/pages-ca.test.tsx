@@ -39,6 +39,13 @@ const tables = {
   ],
   luxus_days: days,
   luxus_fixed_costs: [fixed("salaire", 100000), fixed("pret", 150000), fixed("autre", 30000, "2026-12-01")],
+  luxus_cash_moves: [
+    { id: "m1", day: "2026-11-30", at: null, vehicle_id: V, account: "coffre", direction: "entree", amount: 61000, kind: "versement_chauffeur", note: null },
+    { id: "m2", day: "2026-12-20", at: null, vehicle_id: V, account: "coffre", direction: "sortie", amount: 41000, kind: "transfert", note: null },
+    { id: "m3", day: "2026-12-20", at: null, vehicle_id: V, account: "reserve", direction: "entree", amount: 41000, kind: "transfert", note: null },
+    { id: "m4", day: "2026-12-01", at: null, vehicle_id: V, account: "coffre", direction: "entree", amount: 190000, kind: "apport", note: null },
+    { id: "m5", day: "2026-12-01", at: null, vehicle_id: V, account: "coffre", direction: "sortie", amount: 190000, kind: "salaire", note: null },
+  ],
   luxus_settings: [{ open_time: "08:00:00", close_time: "20:00:00", driver_bonus_threshold: 30000, driver_bonus_rate: "25" }],
 };
 const NOV = 21000 + 33500;
@@ -77,6 +84,16 @@ describe("même chiffre d'affaires sur toutes les pages", () => {
       // Même bénéfice dans Finances et Pilotage
       const benefice = (t: string) => t.match(/= Bénéfice \(résultat net\)\|([^|]+)\|/)![1];
       expect(benefice(f)).toBe(benefice(p));
+      // Bloc simple en tête, identique sur les deux pages, sans le prêt payé par le propriétaire
+      for (const t of [f, p]) {
+        expect(t).toContain(`Les clients ont payé|${money(ca)}|`);
+        expect(t).toContain("Ton argent dans les coffres, aujourd'hui|61 000 F|Coffre 20 000 + réserve 41 000|");
+      }
+      expect(f.includes("|190 000 F| de salaires sont sortis du coffre")).toBe(mois === "2026-12");
+      const gain = mois === "2026-12" ? DEC - (4100 + 6200 + 2500 - 800 - 1100) - 7000 - 100000 - 30000 - 3000 : NOV - (3400 + 5300 - 600) - 100000;
+      const affiche = (v: number) => (v < 0 ? `La voiture a perdu|− ${money(-v)}|` : `La voiture a gagné|${money(v)}|`);
+      expect(f).toContain(affiche(gain));
+      expect(p).toContain(affiche(gain));
     });
   }
 

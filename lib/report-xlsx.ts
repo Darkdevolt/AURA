@@ -36,7 +36,7 @@ export async function buildReportWorkbook(r: ReportData, vehicleId: string | nul
 
   // 1. Synthèse
   const ws = wb.addWorksheet("Synthèse", { properties: { tabColor: { argb: GOLD } } });
-  ws.columns = [{ width: 34 }, { width: 24 }];
+  ws.columns = [{ width: 46 }, { width: 24 }];
   ws.mergeCells("A1:B1");
   ws.getCell("A1").value = "LUXUS ASAAD — Rapport d'activité";
   ws.getCell("A1").font = { bold: true, size: 16, color: { argb: "FFE5B33A" } };
@@ -58,6 +58,7 @@ export async function buildReportWorkbook(r: ReportData, vehicleId: string | nul
     ["Dépenses (toutes charges)", s.expenses, true],
     ...(Object.entries(s.byCategory) as [ChargeKey, number][]).sort((a, b) => b[1] - a[1]).map(([k, v]): [string, number, boolean] => [`  dont ${CHARGE_LABELS[k].toLowerCase()}`, v, true]),
     ["Résultat (CA + bonus − dépenses)", s.profit, true],
+    ["Hors résultat : prêt payé par le propriétaire", s.pretPersonnel, true],
     ["Marge (%)", s.margin],
     ["Courses réalisées", s.trips],
     ["Kilomètres parcourus (site)", s.km],
@@ -165,7 +166,7 @@ export async function buildReportWorkbook(r: ReportData, vehicleId: string | nul
     wb.addWorksheet("Dépenses"),
     [
       { header: "Date", key: "date", width: 11 },
-      { header: "Catégorie", key: "cat", width: 22 },
+      { header: "Catégorie", key: "cat", width: 42 },
       { header: "Montant", key: "amount", width: 14, money: true },
       { header: "Fournisseur", key: "supplier", width: 20 },
       { header: "Véhicule", key: "veh", width: 12 },
@@ -174,7 +175,7 @@ export async function buildReportWorkbook(r: ReportData, vehicleId: string | nul
       { header: "Justificatif", key: "proof", width: 12 },
     ],
     r.expenses.map((e) => ({
-      date: fr(e.spent_on), cat: EXPENSE_CATEGORIES[e.category] ?? e.category, amount: e.amount, supplier: e.supplier ?? "", veh: vName(e.vehicle_id),
+      date: fr(e.spent_on), cat: e.category === "credit" ? "Prêt payé par le propriétaire (hors résultat)" : EXPENSE_CATEGORIES[e.category] ?? e.category, amount: e.amount, supplier: e.supplier ?? "", veh: vName(e.vehicle_id),
       pm: e.payment_method ? MONEY_LABELS[e.payment_method] : "", note: e.note ?? "", proof: e.receipt_path ? "Photo" : "",
     })),
   );
