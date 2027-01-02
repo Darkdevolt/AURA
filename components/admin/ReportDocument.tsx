@@ -59,6 +59,9 @@ export default function ReportDocument({ r, vehName }: { r: ReportData; vehName:
                 </div>
               ))}
             </div>
+            {s.pretPersonnel > 0 && (
+              <p className="mt-2 text-[11px] text-neutral-600">Hors résultat : mensualités du prêt du véhicule payées par le propriétaire sur ses fonds personnels, {formatFcfa(s.pretPersonnel)}.</p>
+            )}
           </section>
 
           <section className="break-inside-avoid">
@@ -187,7 +190,7 @@ export default function ReportDocument({ r, vehName }: { r: ReportData; vehName:
           <footer className="border-t border-line pt-3 text-[9px] leading-relaxed text-neutral-500">
             Chiffre d&apos;affaires = espèces encaissées sur Yango et les autres applis + courses réservées sur le site et terminées
             (prix encaissé, à défaut prix estimé) + revenus saisis hors site. Le bonus Yango est présenté à part. Dépenses = commissions
-            Yango, dépenses saisies ou scannées, salaire, prime et autres charges fixes, mensualité du prêt (au prorata des jours ouvrés pour
+            Yango, dépenses saisies ou scannées, salaire, prime et autres charges fixes (au prorata des jours ouvrés pour
             le mois en cours). Résultat = chiffre d&apos;affaires + bonus et autres Yango (courses par carte, arrondis) − dépenses. Montants
             en francs CFA (XOF). Document généré automatiquement depuis le système de gestion Luxus Asaad.
           </footer>

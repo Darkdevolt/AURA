@@ -42,6 +42,15 @@ export interface FinFixed {
   starts_on: string | null;
   ends_on: string | null;
 }
+/** Mouvement des coffres (fonctionnement, réserve), des espèces ou du solde Yango */
+export interface FinMove {
+  day: string;
+  vehicle_id: string | null;
+  account: string;
+  direction: string;
+  kind: string;
+  amount: number;
+}
 export interface FinData {
   bookings: FinBooking[];
   expenses: FinExpense[];
@@ -50,6 +59,8 @@ export interface FinData {
   days?: FinDay[];
   /** Charges fixes actives (salaire, prêt, parking…) */
   fixed?: FinFixed[];
+  /** Mouvements des coffres : une mensualité du prêt ne compte que si elle en sort */
+  moves?: FinMove[];
   /** Règle de prime du chauffeur (seuil en F / jour, taux en %) */
   prime?: { seuil: number; taux: number };
   /** Date du jour : les charges fixes du mois en cours sont comptées jusque-là */
@@ -63,7 +74,7 @@ export const CHARGE_LABELS: Record<ChargeKey, string> = {
   commissions: "Commissions Yango",
   prime: "Prime du chauffeur",
   fixes: "Autres charges fixes (parking…)",
-  credit: "Mensualité du prêt",
+  credit: "Mensualité du prêt (payée par le coffre)",
 };
 
 /** Recette d'une course du site : prix payé, sinon prix estimé ; seulement si terminée. */
@@ -108,8 +119,11 @@ export interface Summary {
   prime: number;
   autresFixes: number;
   exploitation: number;
+  /** Mensualités du prêt sorties des coffres de l'activité */
   pret: number;
-  /** Total des charges : commissions, variables, salaire, prime, fixes et prêt */
+  /** Mensualités payées par le propriétaire avec son argent : pour information, jamais dans le bénéfice */
+  pretPersonnel: number;
+  /** Total des charges : commissions, variables, salaire, prime, fixes et prêt payé par les coffres */
   expenses: number;
   /** Bénéfice = chiffre d'affaires + bonus + ajustement − charges */
   profit: number;
@@ -192,7 +206,7 @@ export function summarize(
   const expenses = d.expenses.filter((e) => okVeh(e.vehicle_id) && inRange(e.spent_on) && (e.category as string) !== "peage");
   const fixed = (d.fixed ?? []).filter((f) => okVeh(f.vehicle_id));
 
-  let chargesVariables = 0, salaire = 0, pret = 0, prime = 0, autresFixes = 0;
+  let chargesVariables = 0, salaire = 0, pret = 0, pretPersonnel = 0, prime = 0, autresFixes = 0;
   for (const e of expenses) {
     if (e.category === "salaire" || e.category === "credit") continue; // voir plus bas, mois par mois
     chargesVariables += e.amount;
@@ -200,9 +214,13 @@ export function summarize(
   }
 
   // Mois par mois : charges fixes au prorata des jours ouvrés écoulés, prime du chauffeur,
-  // salaire et prêt (la charge fixe, sinon la dépense saisie : jamais les deux).
+  // salaire (la charge fixe, sinon la dépense saisie : jamais les deux).
+  // Prêt : le propriétaire le paie avec son argent. Ni la charge fixe ni la dépense « crédit » ne baissent donc
+  // le bénéfice ; seule une mensualité sortie d'un coffre (mouvement « Mensualité du prêt ») est une charge.
+  const pretsCoffre = (d.moves ?? []).filter((m) => m.kind === "pret" && m.direction === "sortie" && m.account !== "yango" && okVeh(m.vehicle_id) && inRange(m.day));
   const known = [
     ...d.expenses.map((e) => e.spent_on), ...d.incomes.map((i) => i.earned_on), ...(d.days ?? []).map((x) => x.day),
+    ...pretsCoffre.map((m) => m.day),
     ...d.bookings.map((b) => dakarDate(Date.parse(b.start_at))),
   ].sort();
   if (known.length) {
@@ -220,7 +238,8 @@ export function summarize(
       const paid = (category: string) => expenses.filter((e) => e.category === category && e.spent_on.startsWith(month)).reduce((t, e) => t + e.amount, 0);
       const has = (kind: string) => active.some((f) => f.kind === kind && f.monthly_amount > 0);
       const s = has("salaire") ? amount((k) => k === "salaire") : paid("salaire");
-      const p = has("pret") ? amount((k) => k === "pret") : paid("credit");
+      const p = pretsCoffre.filter((m) => m.day.startsWith(month)).reduce((t, m) => t + m.amount, 0);
+      pretPersonnel += Math.max(0, paid("credit") - p);
       const o = amount((k) => k !== "salaire" && k !== "pret");
       salaire += s; pret += p; autresFixes += o;
       add("salaire", s); add("credit", p); add("fixes", o);
@@ -259,6 +278,7 @@ export function summarize(
     autresFixes,
     exploitation,
     pret,
+    pretPersonnel,
     expenses: total,
     profit,
     margin: revenue > 0 ? Math.round((profit / revenue) * 1000) / 10 : null,
@@ -272,6 +292,22 @@ export function summarize(
     noShows,
     noShowLoss,
   };
+}
+
+export interface Treasury {
+  coffre: number;
+  reserve: number;
+  total: number;
+  /** date du dernier mouvement compté */
+  lastDay: string | null;
+}
+
+/** Argent en coffre (fonctionnement + réserve) d'après les mouvements saisis, jusqu'à `upTo` inclus. */
+export function treasury(moves: FinMove[], upTo = "2999-12-31"): Treasury {
+  const rows = moves.filter((m) => m.day <= upTo && (m.account === "coffre" || m.account === "reserve"));
+  const solde = (account: string) => rows.filter((m) => m.account === account).reduce((t, m) => t + (m.direction === "entree" ? m.amount : -m.amount), 0);
+  const coffre = solde("coffre"), reserve = solde("reserve");
+  return { coffre, reserve, total: coffre + reserve, lastDay: rows.map((m) => m.day).sort().at(-1) ?? null };
 }
 
 /** Liste des mois « YYYY-MM » se terminant par `lastMonth`, du plus ancien au plus récent. */

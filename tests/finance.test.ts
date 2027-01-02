@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { lastMonths, monthRange, monthly, monthsToPayback, paybackPercent, summarize, type FinData } from "@/lib/finance";
+import { simpleLines } from "@/components/admin/MonthSimple";
+import { lastMonths, monthRange, monthly, monthsToPayback, paybackPercent, summarize, treasury, type FinData } from "@/lib/finance";
 
 const V1 = "v1", V2 = "v2";
 const data: FinData = {
@@ -114,11 +115,12 @@ describe("Yango et charges fixes", () => {
 
   it("compte chaque charge une seule fois, sans le péage", () => {
     expect(s.salaire).toBe(100000);
-    expect(s.pret).toBe(150000); // la charge fixe, pas en plus la dépense saisie
+    expect(s.pret).toBe(0); // payé par le propriétaire : ni la charge fixe ni la dépense « crédit »
+    expect(s.pretPersonnel).toBe(150000);
     expect(s.autresFixes).toBe(0); // commence en décembre
     expect(s.chargesVariables).toBe(8000);
     expect(s.prime).toBe(3225); // 25 % × (62 900 − 2 × 25 000)
-    expect(s.expenses).toBe(11000 + 8000 + 100000 + 150000 + 3225);
+    expect(s.expenses).toBe(11000 + 8000 + 100000 + 3225);
     expect(Object.values(s.byCategory).reduce((a, b) => a + b, 0)).toBe(s.expenses);
     expect(s.profit).toBe(s.revenue + s.bonus + s.ajustement - s.expenses);
   });
@@ -136,5 +138,54 @@ describe("Yango et charges fixes", () => {
     expect(mois.reduce((t, m) => t + m.expenses, 0)).toBe(tout.expenses);
     expect(mois.reduce((t, m) => t + m.profit, 0)).toBe(tout.profit);
     expect(summarize(yango, "2000-01-01", "2999-12-31").profit).toBe(tout.profit);
+  });
+});
+
+describe("prêt et argent des coffres", () => {
+  const mv = (day: string, account: string, direction: string, kind: string, amount: number) => ({ day, vehicle_id: V1, account, direction, kind, amount });
+  const base: FinData = {
+    bookings: [], incomes: [],
+    expenses: [
+      { spent_on: "2026-12-01", amount: 150000, category: "credit", vehicle_id: V1 },
+      { spent_on: "2026-12-02", amount: 8000, category: "recharge", vehicle_id: V1 },
+      { spent_on: "2026-12-03", amount: 2500, category: "lavage", vehicle_id: V1 },
+      { spent_on: "2026-12-03", amount: 1500, category: "parking", vehicle_id: V1 },
+    ],
+    days: [{ day: "2026-12-02", vehicle_id: V1, trips: 10, cash_collected: 200000, commissions: 30000, net_yango: 171000, bonus: 2000, other_income: 5000 }],
+    fixed: [
+      { vehicle_id: V1, kind: "salaire", monthly_amount: 100000, in_result: true, starts_on: null, ends_on: null },
+      { vehicle_id: V1, kind: "pret", monthly_amount: 150000, in_result: true, starts_on: null, ends_on: null },
+      { vehicle_id: V1, kind: "autre", monthly_amount: 20000, in_result: true, starts_on: null, ends_on: null },
+    ],
+    today: "2027-01-02",
+  };
+  const dec = (moves: FinData["moves"] = []) => summarize({ ...base, moves }, "2026-12-01", "2026-12-31");
+
+  it("le prêt payé par le propriétaire ne baisse pas le bénéfice", () => {
+    const s = dec();
+    expect(s.profit).toBe(205000 - 27000 - 8000 - 2500 - 1500 - 100000 - 20000);
+    expect(s).toMatchObject({ pret: 0, pretPersonnel: 150000 });
+    expect(s.byCategory.credit).toBeUndefined();
+  });
+  it("une mensualité sortie du coffre compte, une seule fois", () => {
+    const s = dec([mv("2026-12-05", "coffre", "sortie", "pret", 150000)]);
+    expect(s).toMatchObject({ pret: 150000, pretPersonnel: 0 });
+    expect(s.profit).toBe(dec().profit - 150000);
+  });
+  it("pas de prêt compté un mois où rien n'est saisi", () => {
+    const s = summarize(base, "2027-01-01", "2027-01-31");
+    expect(s).toMatchObject({ pret: 0, pretPersonnel: 0 });
+  });
+  it("les lignes simples s'additionnent jusqu'au gain", () => {
+    for (const s of [dec(), dec([mv("2026-12-05", "coffre", "sortie", "pret", 150000)])]) {
+      expect(s.revenue - simpleLines(s).reduce((t, x) => t + x.v, 0)).toBe(s.profit);
+    }
+    expect(Object.fromEntries(simpleLines(dec()).map((x) => [x.k, x.v]))).toEqual({ yango: 27000, elec: 8000, chauffeur: 100000, parking: 21500, divers: 2500, pret: 0 });
+  });
+  it("argent des coffres : un virement vers la réserve ne change pas le total", () => {
+    const moves = [mv("2026-11-20", "coffre", "entree", "versement_chauffeur", 90000), mv("2026-12-10", "coffre", "entree", "versement_chauffeur", 30000),
+      mv("2026-12-11", "especes", "entree", "versement_chauffeur", 7000), mv("2027-01-02", "coffre", "sortie", "transfert", 100000), mv("2027-01-02", "reserve", "entree", "transfert", 100000)];
+    expect(treasury(moves)).toEqual({ coffre: 20000, reserve: 100000, total: 120000, lastDay: "2027-01-02" });
+    expect(treasury(moves, "2026-11-30").total).toBe(90000);
   });
 });
