@@ -28,7 +28,7 @@ export default async function SettingsPage() {
   const costs = (fRes.data ?? []) as FixedCost[];
   const loans = (lRes.data ?? []) as Loan[];
   const vName = (id: string | null) => vehicles.find((v) => v.id === id)?.name ?? "Toute la flotte";
-  const inResult = costs.filter((c) => c.active && c.in_result).reduce((t, c) => t + c.monthly_amount, 0);
+  const inResult = costs.filter((c) => c.active && c.in_result && c.kind !== "pret").reduce((t, c) => t + c.monthly_amount, 0);
 
   return (
     <div className="space-y-8">
@@ -38,6 +38,7 @@ export default async function SettingsPage() {
         <h2 id="fixes" className="text-[13px] font-bold uppercase tracking-[0.07em]">Charges fixes mensuelles</h2>
         <p className="text-sm text-neutral-600">
           Déduites du résultat au prorata des jours ouvrés. L&apos;amortissement n&apos;apparaît que dans les états financiers.
+          Le prêt ne baisse le bénéfice que si une mensualité sort du coffre (mouvement « Mensualité du prêt »).
           Total dans le résultat : <strong>{fcfa(inResult)}</strong> par mois.
         </p>
         <ul className="divide-y divide-line border-y border-line">
@@ -47,7 +48,7 @@ export default async function SettingsPage() {
                 <summary className="flex cursor-pointer list-none items-center gap-3 [&::-webkit-details-marker]:hidden">
                   <div className="min-w-0 flex-1">
                     <p className="text-[14px] font-semibold">{c.label} {!c.active && <span className="text-xs font-normal text-neutral-500">(désactivée)</span>}</p>
-                    <p className="text-[11px] text-neutral-500">{FIXED_COST_KINDS[c.kind]} · {vName(c.vehicle_id)}{c.in_result ? "" : " · états financiers uniquement"}</p>
+                    <p className="text-[11px] text-neutral-500">{FIXED_COST_KINDS[c.kind]} · {vName(c.vehicle_id)}{c.kind === "pret" ? " · payé par vous, pas compté dans le bénéfice" : c.in_result ? "" : " · états financiers uniquement"}</p>
                     {c.cap_amount ? (
                       <p className="mt-0.5 text-[11px] font-semibold text-gold-dark">
                         {c.monthly_amount > 0

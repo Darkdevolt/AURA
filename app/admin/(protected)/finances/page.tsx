@@ -1,7 +1,8 @@
 import Link from "next/link";
+import MonthSimple from "@/components/admin/MonthSimple";
 import ResultTable from "@/components/admin/ResultTable";
 import { loadFinData } from "@/lib/fin-data";
-import { CHARGE_LABELS, lastMonths, monthRange, monthly, monthsToPayback, paybackPercent, summarize, type ChargeKey } from "@/lib/finance";
+import { CHARGE_LABELS, lastMonths, monthRange, monthly, monthsToPayback, paybackPercent, salairesSortis, summarize, treasury, type ChargeKey } from "@/lib/finance";
 import { workingDays, workingDaysInMonth } from "@/lib/fleet";
 import { formatFcfa } from "@/lib/pricing";
 import { requireAdmin } from "@/lib/supabase/server";
@@ -88,13 +89,18 @@ export default async function FinancesPage({ searchParams }: { searchParams: Pro
         {month !== current && <Link href={nav(current)} className="underline underline-offset-4">Mois en cours</Link>}
       </p>
 
+      <MonthSimple month={month} prevMonth={prevMonth} s={s} prev={sp2} argent={treasury(data.moves)} avant={treasury(data.moves, monthRange(prevMonth)[1])} salairesSortis={salairesSortis(data.moves, from, to)}
+        enCours={month === current ? { ecoules: workingDays(from, today), ouvres: workingDaysInMonth(month) } : undefined} />
+
+      <details className="group border border-line p-4">
+      <summary className="cursor-pointer text-[13px] font-bold uppercase tracking-[0.07em]">Voir le détail du calcul</summary>
+      <div className="mt-4 space-y-8">
       <section aria-label="Indicateurs du mois">
-        <h2 className="mb-3 text-[13px] font-bold uppercase tracking-[0.07em]">{monthLabel(month)}</h2>
         <div className="cells grid-cols-2 sm:grid-cols-4">
           <Kpi label="Chiffre d'affaires" value={formatFcfa(s.revenue)} tone="gold"
             sub={[["Yango", s.revenueYango], ["Autres applis", s.revenueApps], ["Site", s.revenueSite], ["Saisis", s.revenueOther - s.revenueYango - s.revenueApps]]
               .filter(([k, v]) => k === "Yango" || v !== 0).map(([k, v]) => `${k} ${formatFcfa(v as number)}`).join(" · ")} />
-          <Kpi label="Dépenses" value={formatFcfa(s.expenses)} sub="Commissions, recharges, salaire, prêt…" />
+          <Kpi label="Dépenses" value={formatFcfa(s.expenses)} sub="Commissions, recharges, salaire, parking…" />
           <Kpi label="Bénéfice" value={formatFcfa(s.profit)} tone={s.profit < 0 ? "red" : "green"}
             sub={delta === null ? undefined : `${delta >= 0 ? "+" : ""}${delta} % vs ${monthLabel(prevMonth)}`} />
           <Kpi label="Marge" value={pct(s.margin)} sub="Bénéfice sur chiffre d'affaires" />
@@ -118,6 +124,8 @@ export default async function FinancesPage({ searchParams }: { searchParams: Pro
         <h2 id="calc" className="mb-3 text-[13px] font-bold uppercase tracking-[0.07em]">Du chiffre d&apos;affaires au bénéfice</h2>
         <ResultTable s={s} prorata={prorata} />
       </section>
+      </div>
+      </details>
 
       <section aria-labelledby="evo">
         <h2 id="evo" className="mb-3 text-[13px] font-bold uppercase tracking-[0.07em]">6 derniers mois</h2>
@@ -204,7 +212,8 @@ export default async function FinancesPage({ searchParams }: { searchParams: Pro
       <p className="text-xs text-neutral-500">
         Chiffre d&apos;affaires = espèces Yango et autres applis (page Journées) + courses du site terminées (prix payé, sinon prix
         estimé) + revenus saisis. Le bonus Yango est à part, mais compte dans le bénéfice. Dépenses = commissions Yango, dépenses saisies
-        ou scannées, et charges fixes de Réglages (salaire, prêt, parking), au prorata des jours ouvrés pour le mois en cours. Accueil,
+        ou scannées, et charges fixes de Réglages (salaire, parking), au prorata des jours ouvrés pour le mois en cours. Le prêt payé par toi
+        n&apos;est pas compté ; une mensualité ne baisse le bénéfice que si elle sort du coffre. Accueil,
         Journées, Pilotage et Rapport utilisent le même calcul.
       </p>
     </div>

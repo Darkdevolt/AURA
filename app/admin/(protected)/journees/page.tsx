@@ -4,7 +4,7 @@ import { lastMonths, monthRange, summarize } from "@/lib/finance";
 import { driverCash, fcfa } from "@/lib/fleet";
 import { requireAdmin } from "@/lib/supabase/server";
 import { dakarDate } from "@/lib/time";
-import type { Balance, CashMove } from "@/lib/types";
+import type { Balance } from "@/lib/types";
 
 const MONTHS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
 const n = (v: number) => Math.round(v).toLocaleString("fr-FR").replace(/ | /g, " ");
@@ -33,11 +33,11 @@ export default async function DaysPage({ searchParams }: { searchParams: Promise
   const month = sp.mois && /^\d{4}-\d{2}$/.test(sp.mois) ? sp.mois : today.slice(0, 7);
   const [from, to] = monthRange(month);
 
-  const [data, allMoves, balancesAsc] = await Promise.all([
+  const [data, balancesAsc] = await Promise.all([
     loadFinData(supabase),
-    fetchAll<CashMove>(supabase, "luxus_cash_moves", "day"),
     fetchAll<Balance>(supabase, "luxus_balances", "at"),
   ]);
+  const allMoves = data.moves;
   const inMonth = (d: string) => d >= from && d <= to;
   const days = data.days.filter((d) => inMonth(d.day));
   const expenses = data.expenses.filter((e) => inMonth(e.spent_on));

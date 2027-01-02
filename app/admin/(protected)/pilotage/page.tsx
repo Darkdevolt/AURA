@@ -1,15 +1,16 @@
 import Link from "next/link";
 import ResultTable from "@/components/admin/ResultTable";
 import { fetchAll, loadFinData } from "@/lib/fin-data";
-import { fixedForMonth, isWorked, lastMonths, monthRange, summarize } from "@/lib/finance";
+import { fixedForMonth, isWorked, lastMonths, monthRange, salairesSortis, summarize, treasury } from "@/lib/finance";
 import { fcfa, workingDays, workingDaysInMonth } from "@/lib/fleet";
 import {
   analyseJour, duree, hhmm, primeChauffeur, projections, DEMARRAGE_CIBLE, SEUIL_TROU, repartition, statsZones, ZONE_AUTRE, type JourHeures,
 } from "@/lib/pilotage";
+import MonthSimple from "@/components/admin/MonthSimple";
 import PrimeForm from "@/components/admin/PrimeForm";
 import { requireAdmin } from "@/lib/supabase/server";
 import { dakarDate } from "@/lib/time";
-import type { Balance, CashMove } from "@/lib/types";
+import type { Balance } from "@/lib/types";
 
 const MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
 const n = (v: number) => Math.round(v).toLocaleString("fr-FR").replace(/ | /g, " ");
@@ -55,13 +56,12 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
   const [from, to] = monthRange(month);
   const prev = lastMonths(month, 2)[0];
 
-  const [data, allRides, moves, balancesAsc] = await Promise.all([
+  const [data, allRides, balancesAsc] = await Promise.all([
     loadFinData(supabase),
     fetchAll<Ride>(supabase, "luxus_rides", "day", "day, at_time, net, amount_paid, pickup"),
-    fetchAll<CashMove>(supabase, "luxus_cash_moves", "day"),
     fetchAll<Balance>(supabase, "luxus_balances", "at"),
   ]);
-  const { fixed, prime: regle, defaultVehicle } = data;
+  const { fixed, moves, prime: regle, defaultVehicle } = data;
   const balances = [...balancesAsc].reverse(); // du plus récent au plus ancien
   const rides = allRides.filter((r) => r.day >= from && r.day <= to);
   const expenses = data.expenses.filter((e) => e.spent_on >= from && e.spent_on <= to);
@@ -77,7 +77,8 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
   const duMois = fixedForMonth(fixed, month);
   const mensuel = (test: (kind: string) => boolean) => duMois.filter((f) => test(f.kind)).reduce((t, f) => t + f.monthly_amount, 0);
   const salaireMois = mensuel((k) => k === "salaire");
-  const pretMois = mensuel((k) => k === "pret");
+  // Le prêt est payé par le propriétaire : il ne compte que si une mensualité est sortie du coffre ce mois-ci
+  const pretMois = s.pret;
   // Autres charges fixes actives (parking de Bargny…) : tout ce qui compte dans le résultat, hors salaire et prêt
   const autresMois = mensuel((k) => k !== "salaire" && k !== "pret");
   const reserve = fixed.find((f) => f.kind === "entretien" && f.in_result);
@@ -148,17 +149,21 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
 
   // --- Depuis le début : un bilan par mois -----------------------------------------
   // Avances du propriétaire : mensualités payées sur son salaire + apports au coffre − remboursements (apport en sortie)
-  const avancesPret = sum(data.expenses.filter((e) => e.category === "credit" && (e.supplier ?? "").startsWith("Salaire du propriétaire")), (e) => e.amount);
-  const apports = sum(moves.filter((m) => m.kind === "apport"), (m) => (m.direction === "entree" ? m.amount : -m.amount));
+  const avancesPret = summarize(data, "2000-01-01", "2999-12-31", null, defaultVehicle).pretPersonnel;
+  // Un retrait personnel remis ensuite dans le coffre n'est pas une avance : on enlève les retraits personnels des apports
+  const retraitsPerso = sum(moves.filter((m) => m.account === "coffre" && m.kind === "retrait" && m.direction === "sortie" && /^retrait personnel/i.test(m.note ?? "")), (m) => m.amount);
+  const apports = sum(moves.filter((m) => m.kind === "apport"), (m) => (m.direction === "entree" ? m.amount : -m.amount)) - retraitsPerso;
   const duProprietaire = avancesPret + apports;
   // Coffre Réserve : dernier relevé, sinon calculé à partir des mouvements
   const reserveReleve = balances.find((b) => b.account === "reserve");
   const reserveCalc = sum(moves.filter((m) => m.account === "reserve"), (m) => (m.direction === "entree" ? m.amount : -m.amount));
   const reserveSolde = reserveReleve ? reserveReleve.amount : reserveCalc;
   // Règle (9/12) : plus de 20 000 fixes par mois ; tout le bénéfice au-delà du mois de charges va à la réserve jusqu'au plafond.
-  const cibleCoffre = salaireMois + pretMois + autresMois;
+  const cibleCoffre = salaireMois + autresMois;
   const cibleReserve = reserve?.cap_amount ?? 300000;
   const rep = repartition({ benefice: Math.round(s.profit), coffre: coffre?.amount ?? coffreCalc, cibleCoffre, reserve: reserveSolde, cibleReserve, du: avancesPret, avancesFrais: Math.max(0, apports) });
+  // Mois clos : un virement vers la réserve fait dans le mois ou juste après vaut répartition
+  const cloture = isPast ? moves.filter((m) => m.account === "reserve" && m.direction === "entree" && m.kind === "transfert" && m.day > from && m.day <= monthRange(nextMonth)[1]).at(-1) : undefined;
   const moisListe = [...new Set([...data.days.filter(isWorked).map((d) => d.day.slice(0, 7)), ...data.expenses.map((e) => e.spent_on.slice(0, 7))])].sort();
   const bilan = moisListe.map((m) => {
     const [f, t] = monthRange(m);
@@ -166,15 +171,15 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
     const x = summarize(data, f, t, null, defaultVehicle);
     return { m, ouvres: ouvresM, recharge: x.byCategory.recharge ?? 0, ...x };
   });
-  const total = (k: "jours" | "ouvres" | "revenue" | "netYango" | "netRecettes" | "chargesVariables" | "salaire" | "prime" | "autresFixes" | "exploitation" | "pret" | "profit" | "recharge") => bilan.reduce((t, b) => t + b[k], 0);
+  const total = (k: "jours" | "ouvres" | "revenue" | "netYango" | "netRecettes" | "chargesVariables" | "salaire" | "prime" | "autresFixes" | "pret" | "pretPersonnel" | "profit" | "recharge") => bilan.reduce((t, b) => t + b[k], 0);
   const cumul = {
     jours: total("jours"), ouvres: total("ouvres"), revenue: total("revenue"), netYango: total("netYango"), netRecettes: total("netRecettes"),
     chargesVariables: total("chargesVariables"), salaire: total("salaire"), prime: total("prime"), autresFixes: total("autresFixes"),
-    exploitation: total("exploitation"), pret: total("pret"), profit: total("profit"), recharge: total("recharge"),
+    pret: total("pret"), pretPersonnel: total("pretPersonnel"), profit: total("profit"), recharge: total("recharge"),
   };
-  // Seuil de rentabilité : jours à travailler par mois au rythme actuel pour couvrir salaire + prêt
+  // Seuil de rentabilité : jours à travailler par mois au rythme actuel pour couvrir salaire et parking
   const margeJour = cumul.jours ? (cumul.netYango - cumul.recharge) / cumul.jours : 0;
-  const fixesMois = salaireMois + pretMois + autresMois;
+  const fixesMois = salaireMois + autresMois;
   const joursSeuil = margeJour > 0 ? fixesMois / margeJour : null;
 
   const zones = statsZones(allRides);
@@ -196,20 +201,22 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
       {worked.length === 0 && <p className="card text-center text-neutral-700">Aucune journée travaillée ce mois-ci.</p>}
 
       {/* Résultats */}
-      <section aria-labelledby="res">
-        <h2 id="res" className="mb-3 text-[13px] font-bold uppercase tracking-[0.07em]">
-          Résultats {isCurrent ? `au ${ddmm(today)}` : "du mois"}
-        </h2>
+      <MonthSimple month={month} prevMonth={prev} s={s} prev={summarize(data, ...monthRange(prev), null, defaultVehicle)} argent={treasury(moves)} avant={treasury(moves, monthRange(prev)[1])} salairesSortis={salairesSortis(moves, from, to)}
+        enCours={isCurrent ? { ecoules, ouvres } : undefined} />
+      <details className="border border-line p-4">
+        <summary className="cursor-pointer text-[13px] font-bold uppercase tracking-[0.07em]">Voir le détail du calcul</summary>
+        <div className="mt-4">
         <div className="cells grid-cols-2 sm:grid-cols-4">
           <Tile label="Chiffre d'affaires" value={fcfa(s.revenue)} tone="gold"
             sub={`Yango ${n(s.revenueYango)}${s.revenueApps ? ` + autres applis ${n(s.revenueApps)}` : ""}${s.revenue - s.revenueYango - s.revenueApps ? ` + site et autres ${n(s.revenue - s.revenueYango - s.revenueApps)}` : ""} · bonus ${n(bonus)} à part`} />
           <Tile label="Reste après commissions" value={fcfa(s.netRecettes)} sub={`Bonus compris · commissions Yango ${n(commissions)} (${s.revenueYango ? Math.round((commissions / s.revenueYango) * 100) : 0} %)`} />
-          <Tile label="Résultat d'exploitation" value={fcfa(s.exploitation)} tone={s.exploitation < 0 ? "red" : "green"} sub="Reste − charges variables − salaire et prime − charges fixes" />
-          <Tile label="Bénéfice (résultat net)" value={fcfa(s.profit)} tone={s.profit < 0 ? "red" : "green"} sub="Après mensualité du prêt" />
+          <Tile label="Dépenses" value={fcfa(s.netRecettes - s.profit)} sub={`Recharges, salaire, prime, parking…${s.pret ? " et prêt sorti du coffre" : ""} (commissions déjà enlevées)`} />
+          <Tile label="Bénéfice (résultat net)" value={fcfa(s.profit)} tone={s.profit < 0 ? "red" : "green"} sub={s.pretPersonnel > 0 ? `Reste − dépenses · prêt payé par toi (${n(s.pretPersonnel)}) pas compté` : "Reste − dépenses"} />
         </div>
         <div className="mt-3"><ResultTable s={s} prorata={isCurrent ? `prorata ${ecoules}/${ouvres} j` : undefined} /></div>
         {peage > 0 && <p className="mt-2 text-[12px] text-neutral-500">Péage ({n(peage)}) : frais personnel, non compté dans les charges du véhicule.</p>}
-      </section>
+        </div>
+      </details>
 
       {/* Paie du chauffeur */}
       <section aria-labelledby="paie">
@@ -359,7 +366,7 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
         <section aria-labelledby="proj">
           <h2 id="proj" className="mb-1 text-[13px] font-bold uppercase tracking-[0.07em]">{isCurrent ? "Projection de fin de mois" : "Si le mois avait été travaillé à ce rythme"}</h2>
           <p className="mb-3 text-[11px] text-neutral-500">
-            {isCurrent ? `${restants} jours ouvrés restants` : "Mois terminé"} · taux d&apos;activité constaté {ecoules ? Math.round(Math.min(1, worked.length / ecoules) * 100) : 0} % ({worked.length} jours travaillés sur {ecoules} jours ouvrés) · salaire {n(salaireMois)} (+ prime selon le rythme), prêt {n(pretMois)}{autresMois > 0 && <> et autres charges fixes {n(autresMois)}</>} comptés en entier.
+            {isCurrent ? `${restants} jours ouvrés restants` : "Mois terminé"} · taux d&apos;activité constaté {ecoules ? Math.round(Math.min(1, worked.length / ecoules) * 100) : 0} % ({worked.length} jours travaillés sur {ecoules} jours ouvrés) · salaire {n(salaireMois)} (+ prime selon le rythme){pretMois > 0 && <>, prêt sorti du coffre {n(pretMois)}</>}{autresMois > 0 && <> et autres charges fixes {n(autresMois)}</>} comptés en entier.
           </p>
           <div className="cells grid-cols-1 sm:grid-cols-3">
             {scen.map((x) => (
@@ -380,14 +387,14 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
       {bilan.length > 0 && (
         <section aria-labelledby="cumul">
           <h2 id="cumul" className="mb-1 text-[13px] font-bold uppercase tracking-[0.07em]">Depuis le début</h2>
-          <p className="mb-3 text-[11px] text-neutral-500">Même calcul que Finances et Rapport. Salaire, prêt et parking comptés au prorata des jours ouvrés de chaque mois.</p>
+          <p className="mb-3 text-[11px] text-neutral-500">Même calcul que Finances et Rapport. Salaire et parking comptés au prorata des jours ouvrés de chaque mois.{cumul.pretPersonnel > 0 && <> Prêt payé par toi, pas compté : {n(cumul.pretPersonnel)}.</>}</p>
           <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
             <table className="w-full min-w-[48rem] whitespace-nowrap text-[12px] tabular-nums">
               <thead>
                 <tr className="border-b border-ink text-left text-[10px] uppercase tracking-[0.06em] text-neutral-500">
                   <th className="py-2 pr-2">Mois</th><th className="px-2 text-right">Jours</th><th className="px-2 text-right">CA</th><th className="px-2 text-right">Après commissions</th>
-                  <th className="px-2 text-right">Charges var.</th><th className="px-2 text-right">Salaire</th><th className="px-2 text-right">Prime</th><th className="px-2 text-right">Autres fixes</th><th className="px-2 text-right">Exploitation</th>
-                  <th className="px-2 text-right">Prêt</th><th className="px-2 text-right">Résultat net</th>
+                  <th className="px-2 text-right">Charges var.</th><th className="px-2 text-right">Salaire</th><th className="px-2 text-right">Prime</th><th className="px-2 text-right">Autres fixes</th>
+                  {cumul.pret > 0 && <th className="px-2 text-right">Prêt (coffre)</th>}<th className="px-2 text-right">Bénéfice</th>
                 </tr>
               </thead>
               <tbody>
@@ -401,8 +408,7 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
                     <td className="px-2 text-right">{n(b.salaire)}</td>
                     <td className="px-2 text-right">{n(b.prime)}</td>
                     <td className="px-2 text-right">{n(b.autresFixes)}</td>
-                    <td className={`px-2 text-right ${b.exploitation < 0 ? "text-rose-700" : "text-emerald-700"}`}>{n(b.exploitation)}</td>
-                    <td className="px-2 text-right">{n(b.pret)}</td>
+                    {cumul.pret > 0 && <td className="px-2 text-right">{n(b.pret)}</td>}
                     <td className={`px-2 text-right font-semibold ${b.profit < 0 ? "text-rose-700" : "text-emerald-700"}`}>{n(b.profit)}</td>
                   </tr>
                 ))}
@@ -459,7 +465,9 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
         </div>
         <div className="mt-3 border border-line p-3 text-[13px]">
           <p className="font-semibold">Répartition du bénéfice {isPast ? "de ce mois" : "(estimation sur le résultat à date)"}</p>
-          {s.profit <= 0 ? (
+          {cloture ? (
+            <p className="mt-1 tabular-nums">Déjà fait : <strong>{n(cloture.amount)}</strong> virés vers la réserve le {ddmm(cloture.day)}.</p>
+          ) : s.profit <= 0 ? (
             <p className="mt-1 text-neutral-600">Pas de bénéfice ({n(s.profit)}) : rien à répartir. Tout reste dans le coffre.</p>
           ) : (
             <ul className="mt-1 space-y-0.5 tabular-nums">
@@ -469,13 +477,13 @@ export default async function PilotagePage({ searchParams }: { searchParams: Pro
             </ul>
           )}
           <p className="mt-2 text-[11px] text-neutral-500">
-            Ordre : coffre jusqu&apos;à un mois de charges fixes (salaire, prêt, parking…), puis remboursement de tes <strong>avances de frais</strong> (réparations payées de ta poche), puis <strong>tout le reste</strong> vers la réserve jusqu&apos;à {n(cibleReserve)} (pas de montant fixe par mois), puis moitié pour toi (jusqu&apos;à ce que les mensualités payées sur ton salaire soient remboursées), moitié en réserve.
+            Ordre : coffre jusqu&apos;à un mois de charges fixes (salaire, parking…), puis remboursement de tes <strong>avances de frais</strong> (réparations payées de ta poche), puis <strong>tout le reste</strong> vers la réserve jusqu&apos;à {n(cibleReserve)} (pas de montant fixe par mois), puis moitié pour toi (jusqu&apos;à ce que les mensualités payées sur ton salaire soient remboursées), moitié en réserve.
             Un virement vers la réserve se saisit en deux mouvements « Virement entre coffres » : sortie du coffre, entrée dans la réserve.
           </p>
         </div>
         {duProprietaire > 0 && (
           <p className="mt-3 border-l-2 border-gold bg-neutral-50 px-3 py-2 text-[13px] leading-relaxed">
-            <strong>La voiture te doit {fcfa(duProprietaire)}</strong> : mensualités du prêt payées sur ton salaire ({n(avancesPret)})
+            <strong>La voiture te doit {fcfa(duProprietaire)}</strong> : mensualités du prêt payées de ta poche ({n(avancesPret)})
             {apports !== 0 && <> et avances de frais ({n(apports)})</>}. Un remboursement se saisit comme un mouvement du coffre « Apport personnel » en sortie.
           </p>
         )}

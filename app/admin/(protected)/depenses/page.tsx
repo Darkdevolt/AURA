@@ -24,12 +24,14 @@ export default async function EntriesPage({ searchParams }: { searchParams: Prom
   const { vehicles } = data;
   const inMonth = (d: string) => d >= from && d <= to;
   const ca = summarize(data, from, to, null, data.defaultVehicle).revenue;
+  // Le prêt est payé par le propriétaire : on garde la ligne, sans la mélanger aux dépenses de la voiture
+  const aPart = (category: string) => category === "credit";
   const vName = (id: string | null) => vehicles.find((x) => x.id === id)?.name ?? "Général";
-  type Row = { kind: "depense" | "revenu"; id: string; date: string; label: string; detail: string; amount: number; receipt: string | null };
+  type Row = { kind: "depense" | "revenu"; id: string; date: string; label: string; detail: string; amount: number; receipt: string | null; aPart?: boolean };
   const rows: Row[] = [
     ...data.expenses.filter((e) => inMonth(e.spent_on)).map((e) => ({
-      kind: "depense" as const, id: e.id, date: e.spent_on, amount: e.amount, receipt: e.receipt_path,
-      label: EXPENSE_CATEGORIES[e.category] ?? e.category,
+      kind: "depense" as const, id: e.id, date: e.spent_on, amount: e.amount, receipt: e.receipt_path, aPart: aPart(e.category),
+      label: aPart(e.category) ? "Prêt payé par toi (pas compté)" : EXPENSE_CATEGORIES[e.category] ?? e.category,
       detail: [e.supplier, vName(e.vehicle_id), e.payment_method && MONEY_LABELS[e.payment_method], e.note, e.source === "scan" ? "scanné" : null].filter(Boolean).join(" · "),
     })),
     ...data.incomes.filter((i) => inMonth(i.earned_on)).map((i) => ({
@@ -43,7 +45,8 @@ export default async function EntriesPage({ searchParams }: { searchParams: Prom
   const signed = paths.length ? (await supabase.storage.from("luxus-receipts").createSignedUrls(paths, 3600)).data ?? [] : [];
   const urlOf = (p: string | null) => (p ? signed.find((s) => s.path === p)?.signedUrl ?? undefined : undefined);
   const totalIn = rows.filter((r) => r.kind === "revenu").reduce((s, r) => s + r.amount, 0);
-  const totalOut = rows.filter((r) => r.kind === "depense").reduce((s, r) => s + r.amount, 0);
+  const totalOut = rows.filter((r) => r.kind === "depense" && !r.aPart).reduce((s, r) => s + r.amount, 0);
+  const totalPret = rows.filter((r) => r.aPart).reduce((s, r) => s + r.amount, 0);
   const prev = lastMonths(month, 2)[0];
   const next = (() => { const [y, m] = month.split("-").map(Number); const d = new Date(Date.UTC(y, m, 1)); return d.toISOString().slice(0, 7); })();
   const days = [...rows.reduce((map, r) => map.set(r.date, [...(map.get(r.date) ?? []), r]), new Map<string, Row[]>())];
@@ -56,7 +59,8 @@ export default async function EntriesPage({ searchParams }: { searchParams: Prom
         <p className="mt-2 text-sm text-neutral-600">
           Ajoutez ici les recharges, l&apos;entretien, l&apos;assurance… et vos courses avec des clients directs. Pas besoin de ressaisir : les courses
           Yango et autres applis (page <Link href="/admin/journees" className="underline underline-offset-4">Journées</Link>), les réservations du site,
-          ni le salaire et le prêt (charges fixes de <Link href="/admin/reglages" className="underline underline-offset-4">Réglages</Link>).
+          ni le salaire et le parking (charges fixes de <Link href="/admin/reglages" className="underline underline-offset-4">Réglages</Link>).
+          Le prêt que vous payez vous-même se note en « Crédit / leasing » : il reste à part, sans baisser le bénéfice.
         </p>
       </div>
 
@@ -71,7 +75,7 @@ export default async function EntriesPage({ searchParams }: { searchParams: Prom
           </div>
         </div>
         <p className="mt-1 text-sm text-neutral-600">
-          Chiffre d&apos;affaires du mois <strong>{formatFcfa(ca)}</strong> · Revenus saisis ici <strong>{formatFcfa(totalIn)}</strong> · Dépenses saisies <strong>{formatFcfa(totalOut)}</strong> ·{" "}
+          Chiffre d&apos;affaires du mois <strong>{formatFcfa(ca)}</strong> · Revenus saisis ici <strong>{formatFcfa(totalIn)}</strong> · Dépenses saisies <strong>{formatFcfa(totalOut)}</strong>{totalPret > 0 && <> · Prêt payé par toi, à part <strong>{formatFcfa(totalPret)}</strong></>} ·{" "}
           <Link href={`/admin/finances?mois=${month}`} className="underline underline-offset-4">voir le bilan</Link>
         </p>
         {rows.length === 0 && <p className="mt-4 text-sm text-neutral-500">Rien de saisi ce mois-ci.</p>}
@@ -79,7 +83,7 @@ export default async function EntriesPage({ searchParams }: { searchParams: Prom
         <div className="mt-3 border-t border-line">
           {days.map(([day, list], idx) => {
             const inn = list.filter((r) => r.kind === "revenu").reduce((t, r) => t + r.amount, 0);
-            const out = list.filter((r) => r.kind === "depense").reduce((t, r) => t + r.amount, 0);
+            const out = list.filter((r) => r.kind === "depense" && !r.aPart).reduce((t, r) => t + r.amount, 0);
             return (
               <details key={day} open={idx === 0} className="group border-b border-line">
                 <summary className="flex min-h-14 cursor-pointer list-none items-center gap-3 py-2 [&::-webkit-details-marker]:hidden">
