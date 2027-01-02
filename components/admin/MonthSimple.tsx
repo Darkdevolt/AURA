@@ -2,7 +2,7 @@ import type { Summary, Treasury } from "@/lib/finance";
 
 const MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
 const nom = (m: string) => MOIS[Number(m.slice(5)) - 1];
-const n = (v: number) => Math.round(v).toLocaleString("fr-FR").replace(/\u202f|\u00a0/g, " ");
+const n = (v: number) => Math.round(v).toLocaleString("fr-FR").replace(/\u202f/g, "\u00a0");
 const de = (m: string) => (/^[aàeéiou]/.test(nom(m)) ? `d'${nom(m)}` : `de ${nom(m)}`);
 
 /** Le mois en mots de tous les jours : montants qui s'additionnent jusqu'au gain de la voiture. */
@@ -96,7 +96,7 @@ export default function MonthSimple({ month, prevMonth, s, prev, enCours, argent
         <p className="mt-2 text-[14px] leading-relaxed">
           C&apos;est tout ce qui reste, pas seulement le gain {de(month)}. Avant {nom(month)}, il y avait déjà <strong className="tabular-nums">{n(avant.total)} F</strong>.
         </p>
-        {!enCours && salairesSortis > s.salaire + s.prime && (
+        {salairesSortis > s.salaire + s.prime && (
           <p className="mt-1 text-[14px] leading-relaxed">
             En {nom(month)}, <strong className="tabular-nums">{n(salairesSortis)} F</strong> de salaires sont sortis du coffre. Le calcul du haut compte
             seulement le salaire {de(month)} : {n(s.salaire + s.prime)} F.
